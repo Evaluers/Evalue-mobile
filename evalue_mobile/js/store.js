@@ -24,12 +24,15 @@
 "use strict";
 
 const EvalueStore = (function () {
-  const KEY = "evalue_data";
+  const KEY = "evalue_data";        // AES-GCM blob "iv:ciphertext"
+  const META_KEY = "evalue_meta";   // {master_salt, master_verifier, enc_salt, iterations}
   const CATS = ["Food", "Travel", "Extra"];
   const STATUSES = ["Received", "Pending", "Under Processing"];
   const TAX_RATE = 0.30, PERSONAL_RATE = 0.20, INVEST_RATE = 0.50;
 
   let _data = null;
+  let _aesKey = null;                 // in memory only; forgotten on lock / close
+  let _persistChain = Promise.resolve();
 
   // ------------------------------------------------------------------ dates
   function today() {
@@ -50,17 +53,58 @@ const EvalueStore = (function () {
     return Math.round((num(n) + Number.EPSILON) * 100) / 100;
   }
 
-  // -------------------------------------------------------------- bootstrap
-  function init() {
+  // ----------------------------------------------- lock / encryption layer
+  function isInitialised() { return !!localStorage.getItem(META_KEY); }
+  function isUnlocked() { return _aesKey !== null && _data !== null; }
+  function _loadMeta() { const r = localStorage.getItem(META_KEY); return r ? JSON.parse(r) : null; }
+  function _seedData() {
+    const seed = (typeof EVALUE_SEED !== "undefined") ? EVALUE_SEED : {};
+    return _normalise(JSON.parse(JSON.stringify(seed)));
+  }
+
+  // First run: set the master password, derive the key, encrypt the initial data.
+  async function createMaster(master) {
+    const masterSalt = EvalueCrypto.randomBytes(16);
+    const encSalt = EvalueCrypto.randomBytes(16);
+    const verifier = await EvalueCrypto.hashMaster(master, masterSalt, EvalueCrypto.ITERATIONS);
+    localStorage.setItem(META_KEY, JSON.stringify({
+      master_salt: EvalueCrypto.bytesToHex(masterSalt),
+      master_verifier: EvalueCrypto.bytesToHex(verifier),
+      enc_salt: EvalueCrypto.bytesToHex(encSalt),
+      iterations: EvalueCrypto.ITERATIONS,
+    }));
+    _aesKey = await EvalueCrypto.deriveAesKey(master, encSalt, EvalueCrypto.ITERATIONS);
+    // migrate any pre-existing PLAINTEXT data (legacy), else start from the seed
+    _data = _seedData();
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      try { _data = _normalise(JSON.parse(raw)); return _data; }
-      catch (e) { console.warn("Corrupt local data — reseeding.", e); }
+    if (raw && raw.indexOf(":") === -1) {
+      try { _data = _normalise(JSON.parse(raw)); } catch (e) { /* not legacy json */ }
     }
-    const seed = (typeof EVALUE_SEED !== "undefined") ? EVALUE_SEED : null;
-    _data = _normalise(seed || {});
-    _persist();
-    return _data;
+    await _persistNow();
+    return true;
+  }
+
+  // Unlock: verify the master, derive the key, decrypt the data into memory.
+  async function unlock(master) {
+    const meta = _loadMeta();
+    if (!meta) return false;
+    const ok = await EvalueCrypto.verifyMaster(
+      master, EvalueCrypto.hexToBytes(meta.master_salt), meta.iterations,
+      EvalueCrypto.hexToBytes(meta.master_verifier));
+    if (!ok) return false;
+    _aesKey = await EvalueCrypto.deriveAesKey(master, EvalueCrypto.hexToBytes(meta.enc_salt), meta.iterations);
+    const blob = localStorage.getItem(KEY);
+    _data = blob ? _normalise(await EvalueCrypto.decryptJSON(_aesKey, blob)) : _seedData();
+    return true;
+  }
+
+  function lock() { _aesKey = null; _data = null; }
+
+  // Forgot password: wipe meta + data so a new password can be set (data is lost).
+  function factoryReset() {
+    localStorage.removeItem(META_KEY);
+    localStorage.removeItem(KEY);
+    _aesKey = null; _data = null;
   }
 
   function _normalise(d) {
@@ -107,8 +151,16 @@ const EvalueStore = (function () {
     return r;
   }
 
-  function _persist() { localStorage.setItem(KEY, JSON.stringify(_data)); }
-  function getData() { if (!_data) init(); return _data; }
+  // encrypt + save (serialized so rapid writes don't race each other)
+  async function _persistNow() {
+    if (!_aesKey || !_data) return;
+    const blob = await EvalueCrypto.encryptJSON(_aesKey, _data);
+    localStorage.setItem(KEY, blob);
+  }
+  function _persist() {
+    _persistChain = _persistChain.then(_persistNow).catch((e) => console.warn("persist failed", e));
+  }
+  function getData() { return _data; }   // null until unlocked
 
   // ----------------------------------------------------------- expense side
   function _validDate(s) {
@@ -366,12 +418,14 @@ const EvalueStore = (function () {
     return _data;
   }
 
-  function wipe() { localStorage.removeItem(KEY); _data = _normalise({}); _persist(); return _data; }
+  function wipe() { _data = _normalise({}); _persist(); return _data; }   // keeps the password
 
   return {
     CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE,
     today, monthOf, num, round2,
-    init, getData,
+    // lock / encryption
+    isInitialised, isUnlocked, createMaster, unlock, lock, factoryReset,
+    getData,
     addExpense, deleteExpense, setAllotment, setSaved,
     getSettings, setSetting,
     // earnings

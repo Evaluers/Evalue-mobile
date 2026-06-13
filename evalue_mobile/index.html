@@ -15,7 +15,35 @@
   <link rel="stylesheet" href="css/fonts.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="locked">
+  <!-- ============ LOCK SCREEN ============ -->
+  <section id="lockScreen">
+    <div class="lock-card">
+      <div class="lock-brand">
+        <div class="logo"><svg viewBox="0 0 100 100" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Evalue logo"><path d="M68 24 H22 L44 50 L22 76 H68" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M54 14 V86" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/><path d="M63 14 V86" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/></svg></div>
+        <span>Evalue</span>
+      </div>
+
+      <form id="setupForm" class="lock-form" hidden>
+        <h2>Create a password</h2>
+        <p class="lock-sub">This locks Evalue and <b>encrypts your data on this phone</b>. The password is never stored — if you forget it, your data can't be recovered, so keep an exported backup.</p>
+        <input type="password" id="setupPass" placeholder="New password (min 6)" autocomplete="new-password" />
+        <input type="password" id="setupPass2" placeholder="Confirm password" autocomplete="new-password" />
+        <div class="lock-err" id="setupErr"></div>
+        <button class="btn" type="submit">Create &amp; enter →</button>
+      </form>
+
+      <form id="unlockForm" class="lock-form" hidden>
+        <h2>Unlock Evalue</h2>
+        <p class="lock-sub">Enter your password to open the app.</p>
+        <input type="password" id="unlockPass" placeholder="Password" autocomplete="current-password" />
+        <div class="lock-err" id="unlockErr"></div>
+        <button class="btn" type="submit">Unlock →</button>
+        <button class="btn ghost" type="button" id="forgotBtn">Forgot password? Reset…</button>
+      </form>
+    </div>
+  </section>
+
   <!-- top bar -->
   <header class="topbar">
     <div class="brand">
@@ -272,6 +300,12 @@
       </div>
 
       <div class="card">
+        <h3>Security</h3>
+        <p class="hint">Lock the app now — you'll need your password to get back in. (It also re-locks itself every time you close/reopen it.)</p>
+        <button class="btn ghost" id="lockBtn">🔒 Lock now</button>
+      </div>
+
+      <div class="card">
         <h3>Reset</h3>
         <p class="hint">Restore the bundled snapshot, or wipe everything on this phone.</p>
         <div class="btn-row">
@@ -291,11 +325,25 @@
 
   <div class="toast" id="toast"></div>
 
+  <!-- one-time backup reminder shown right after the password is created -->
+  <div class="modal-overlay" id="backupReminder" hidden>
+    <div class="modal-card">
+      <h3>⚠️ Back up your data</h3>
+      <p>Your data is now <b>encrypted on this phone</b>. If you ever forget your password it <b>cannot be recovered</b> — there's no backdoor.</p>
+      <p>Keep an exported backup somewhere safe (your PC or a private cloud folder). The export is plain text, so it survives even if you forget the password.</p>
+      <div class="btn-row">
+        <button class="btn" id="reminderExportBtn">⬇ Export backup now</button>
+        <button class="btn ghost" id="reminderLaterBtn">Maybe later</button>
+      </div>
+    </div>
+  </div>
+
   <!-- all local, no CDN -->
   <script src="js/vendor/chart.umd.min.js"></script>
   <script src="js/seed.js"></script>
   <script src="js/finance.js"></script>
   <script src="js/xlsx.js"></script>
+  <script src="js/crypto.js"></script>
   <script src="js/store.js"></script>
   <script src="js/app.js"></script>
 </body>
