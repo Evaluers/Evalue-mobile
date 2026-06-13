@@ -14,7 +14,7 @@ device behind a master password**.
   is encrypted at rest with AES-GCM (key derived via PBKDF2). It re-locks every
   time you open it, and the password is never stored.
 - **💼 Freelance earnings** — log freelance work in project folders. Enter
-  **USD + a conversion rate** and it computes INR, your **45/55 partner split**,
+  **USD + a conversion rate** and it computes INR, your **partner split**,
   and the **30% tax / 50% invest / 20% personal** allocation. Mark a payment
   **Received** and it funds that month.
 - **🎯 Budget & pools** — the received money drives a monthly budget (Food 33 /
