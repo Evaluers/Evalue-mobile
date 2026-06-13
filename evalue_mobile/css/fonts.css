@@ -1,0 +1,11 @@
+/* Self-hosted font (Latin subset, variable) — bundled so the app makes ZERO
+   external network calls and renders identically offline. Inter (v20), woff2,
+   reused from the Vault password-manager app. */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;          /* variable weight axis */
+  font-display: swap;
+  src: url('../fonts/inter.woff2') format('woff2');
+}

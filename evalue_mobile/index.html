@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1020" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Evalue" />
+  <title>Evalue — Finance</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/fonts.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- top bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 100 100" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Evalue logo"><path d="M68 24 H22 L44 50 L22 76 H68" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M54 14 V86" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/><path d="M63 14 V86" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/></svg></div>
+      <div>
+        <h1>Evalue</h1>
+        <small id="subhead">Finance tracker</small>
+      </div>
+    </div>
+    <select class="range-sel" id="rangeSel">
+      <option value="all">All time</option>
+      <option value="3">Last 3 months</option>
+      <option value="1">This month</option>
+    </select>
+  </header>
+
+  <main>
+    <!-- ============ DASHBOARD ============ -->
+    <section class="view active" id="view-dash">
+      <div class="kpis" id="kpis"></div>
+
+      <div class="card">
+        <h3>Spending over time</h3>
+        <p class="hint">Daily spend per category, with a total trend line.</p>
+        <div class="chart-wrap"><canvas id="dailyChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h3>Cumulative spend</h3>
+        <p class="hint">Running total over the selected period.</p>
+        <div class="chart-wrap short"><canvas id="cumChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h3>Category split</h3>
+        <p class="hint">Share of total spending.</p>
+        <div class="chart-wrap short"><canvas id="doughnut"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h3>Monthly savings</h3>
+        <p class="hint">Net saved (green) vs overspent (red), from your evaluations.</p>
+        <div class="chart-wrap short"><canvas id="savingsChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h3>Budget vs actual</h3>
+        <p class="hint">Monthly allotment vs what you actually spent.</p>
+        <div class="chart-wrap short"><canvas id="budgetChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h3>Spend by month &amp; category</h3>
+        <p class="hint">Stacked monthly totals.</p>
+        <div class="chart-wrap short"><canvas id="stackChart"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ============ ADD ============ -->
+    <section class="view" id="view-add">
+      <div class="card">
+        <h3>Add expense</h3>
+        <p class="hint">Saved instantly to this phone — works fully offline.</p>
+        <form id="addForm" class="fields">
+          <label class="fld">Date
+            <input type="text" id="exDate" inputmode="numeric" placeholder="DD/MM/YYYY" required />
+          </label>
+          <label class="fld">Category
+            <div class="seg" id="catSeg">
+              <button type="button" data-cat="Food" class="on">Food</button>
+              <button type="button" data-cat="Travel">Travel</button>
+              <button type="button" data-cat="Extra">Extra</button>
+            </div>
+          </label>
+          <label class="fld">Amount (₹)
+            <input type="number" id="exAmt" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" required />
+          </label>
+          <button class="btn" type="submit">+ Add expense</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Set monthly budget</h3>
+        <p class="hint">Drives the “budget vs actual” chart.</p>
+        <form id="budgetForm" class="fields">
+          <label class="fld">Month
+            <input type="text" id="budMonth" inputmode="numeric" placeholder="MM/YYYY" required />
+          </label>
+          <label class="fld">Food (₹)<input type="number" id="budFood" min="0" placeholder="0" /></label>
+          <label class="fld">Travel (₹)<input type="number" id="budTravel" min="0" placeholder="0" /></label>
+          <label class="fld">Extra (₹)<input type="number" id="budExtra" min="0" placeholder="0" /></label>
+          <button class="btn ghost" type="submit">Save budget</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Recent entries</h3>
+        <p class="hint">Tap delete to remove (updates storage immediately).</p>
+        <div class="scroll" id="recentList"></div>
+      </div>
+    </section>
+
+    <!-- ============ DATA / SYNC ============ -->
+    <section class="view" id="view-data">
+      <p class="install-hint">
+        💡 <b>Install me:</b> in your browser menu choose <b>“Add to Home screen”</b> /
+        <b>“Install app”</b>. After that, Evalue opens from its own icon and runs
+        <b>fully offline</b> — no internet ever needed again.
+      </p>
+
+      <div class="card">
+        <h3>Export data</h3>
+        <p class="hint">Same format as the desktop <code>Evalue.json</code>. Save it, or paste it into your PC app.</p>
+        <div class="btn-row">
+          <button class="btn" id="downloadBtn">⬇ Download Evalue.json</button>
+          <button class="btn ghost" id="copyBtn">Copy JSON</button>
+        </div>
+        <textarea id="exportArea" readonly style="margin-top:11px;"></textarea>
+      </div>
+
+      <div class="card">
+        <h3>Import data</h3>
+        <p class="hint">Load your PC's <code>Evalue.json</code> (file or pasted text).</p>
+        <input type="file" id="importFile" accept="application/json,.json" style="margin-bottom:11px;" />
+        <textarea id="importArea" placeholder="…or paste Evalue JSON here"></textarea>
+        <div class="btn-row">
+          <button class="btn" id="importReplaceBtn">Replace all</button>
+          <button class="btn ghost" id="importMergeBtn">Merge</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Reset</h3>
+        <p class="hint">Restore the bundled snapshot, or wipe everything on this phone.</p>
+        <div class="btn-row">
+          <button class="btn ghost" id="reseedBtn">Reset to seed</button>
+          <button class="btn danger" id="wipeBtn">Wipe all</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- bottom nav -->
+  <nav class="nav">
+    <button data-view="dash" class="on"><span class="ic">📊</span>Dashboard</button>
+    <button data-view="add"><span class="ic">➕</span>Add</button>
+    <button data-view="data"><span class="ic">🗂️</span>Data</button>
+  </nav>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- all local, no CDN -->
+  <script src="js/vendor/chart.umd.min.js"></script>
+  <script src="js/seed.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
