@@ -1,82 +1,93 @@
-# Evalue — Mobile (offline PWA)
+# Evalue — offline, encrypted freelancing & finance app (PWA)
 
-A phone-friendly, **fully offline** version of the Evalue finance tracker.
-Same data, same charts — installable to your home screen as a real app.
+A phone-first, **fully offline** personal-finance app built around freelancing
+income. It's an installable Progressive Web App — plain HTML/CSS/JS, **no server,
+no build, no internet** once installed — and all your data is **encrypted on the
+device behind a master password**.
 
-It is a static Progressive Web App: plain HTML/CSS/JS, **no server, no build, no
-internet** required to run once installed. Your data lives in the phone's own
-storage and never leaves it.
+> The full reference is
+> [`docs/Evalue_Documentation.odt`](docs/Evalue_Documentation.odt).
 
 ## What it does
 
-- **Dashboard** — KPI cards + 6 charts (daily spend line, cumulative spend,
-  category split, monthly savings, budget-vs-actual, monthly stacked).
-- **Add** — log expenses, set monthly budgets, delete entries. Saved instantly.
-- **Data** — Export/Import the **exact same `Evalue.json`** the desktop app uses,
-  so the phone and PC stay compatible. Reset-to-seed and Wipe too.
+- **🔒 Locked & encrypted** — a master password gates the app; the whole dataset
+  is encrypted at rest with AES-GCM (key derived via PBKDF2). It re-locks every
+  time you open it, and the password is never stored.
+- **💼 Freelance earnings** — log freelance work in project folders. Enter
+  **USD + a conversion rate** and it computes INR, your **45/55 partner split**,
+  and the **30% tax / 50% invest / 20% personal** allocation. Mark a payment
+  **Received** and it funds that month.
+- **🎯 Budget & pools** — the received money drives a monthly budget (Food 33 /
+  Travel 22 / Extra 45), a **buffer** that auto-covers overspend, an **emergency
+  fund** (fills to a cap, overflow → investment), and an **investment** pot.
+- **📅 Expenses** — day-by-day spending with notes; the dashboard shows your
+  **net position** (available − spent), charts, and the live pools.
+- **🗂️ Data** — export a JSON backup or a multi-tab `.xls` of your projects;
+  import to restore; everything stays on the phone.
 
 ## Why it works offline
 
-- **Service worker** (`sw.js`) caches the whole app shell on first load, then
-  serves it from the phone — so it opens with no internet.
+- **Service worker** (`sw.js`) caches the whole app on first load and serves it
+  from the phone — opens with no internet.
 - **Everything is bundled locally**: Chart.js (`js/vendor/`), the Inter font
   (`fonts/`), all CSS/JS. The app makes **zero external network calls**.
-- **Data is in `localStorage`** (`js/store.js`), seeded on first run from
-  `js/seed.js` (a snapshot of your current `Evalue.json`, 158 days).
+- **Data lives in `localStorage`, encrypted**. The seed (`js/seed.js`) is empty —
+  you start fresh.
 
-## Files
+## Structure
 
 ```
 evalue_mobile/
-├── index.html             ← the whole app (3 tabs: Dashboard / Add / Data)
-├── manifest.webmanifest   ← PWA metadata (name, icons, standalone)
-├── sw.js                  ← service worker → offline caching
-├── css/
-│   ├── fonts.css          ← @font-face for the bundled Inter font
-│   └── style.css          ← mobile-first dark theme
-├── fonts/inter.woff2      ← self-hosted font (no Google Fonts call)
+├── index.html             ← the whole app (lock screen + Dashboard / Add / Data)
+├── manifest.webmanifest   ·  sw.js   ← PWA metadata + offline cache
+├── css/{fonts.css, style.css}
+├── fonts/inter.woff2       ← self-hosted font (no Google Fonts call)
 ├── js/
 │   ├── vendor/chart.umd.min.js  ← bundled Chart.js (no CDN)
-│   ├── seed.js            ← initial data snapshot (from Evalue.json)
-│   ├── store.js           ← localStorage data layer (same schema as Evalue.json)
-│   └── app.js             ← UI + charts controller
+│   ├── crypto.js          ← password lock + AES-GCM encryption (Web Crypto)
+│   ├── finance.js         ← the money engine (pure, unit-tested)
+│   ├── xlsx.js            ← multi-sheet spreadsheet export (no deps)
+│   ├── seed.js            ← initial data (empty — fresh start)
+│   ├── store.js           ← encrypted localStorage data layer
+│   └── app.js             ← UI + charts + lock flow
 └── icons/                 ← app icons (192 / 512 / maskable)
+docs/                      ← Evalue_Documentation.odt + build_docs.py
 ```
 
-## Running it on your phone
+## Run / install
 
-A PWA must be opened from a **secure context** (https, or `localhost`) for the
-service worker + offline install to work.
+A PWA needs a **secure context** (https or `localhost`) — required for both the
+service worker and the Web Crypto used by the lock.
 
-### Option 1 — GitHub Pages (recommended; works anywhere after first load)
-1. Push this folder to a GitHub repo and enable **GitHub Pages** for the branch.
-2. Open the Pages URL (`https://<user>.github.io/<repo>/evalue_mobile/`) in
-   **Chrome** on the phone.
-3. Menu (⋮) → **Add to Home screen / Install app**.
-4. Launch from the icon. It now runs **offline** — no internet needed again.
+**GitHub Pages:** push the repo, enable **Pages** for the branch, open
+`https://<user>.github.io/<repo>/evalue_mobile/` in Chrome on the phone, then
+**Add to Home screen / Install app**. It then runs fully offline; you set a
+password on first open and unlock with it each time.
 
-> Pushing files to a branch only *stores* the code; flip the **Pages** switch so
-> that branch is actually *published* as a website. On the free plan, Pages needs
-> a **public** repo — but you can switch it back to private after installing and
-> the app keeps working (it's already cached on the phone). You only need it
-> public again to reinstall or pull a code update.
+> Pages needs a **public** repo to publish on the free plan — you can switch it
+> private again after installing (the app is already cached on the phone).
 
-### Option 2 — Serve from your PC (testing / home Wi-Fi)
+**Local test:**
 ```bash
 cd evalue_mobile
-python3 -m http.server 8099
+python3 -m http.server 8099   # then open http://localhost:8099
 ```
-On the phone (same Wi-Fi) open `http://<PC-LAN-IP>:8099`. Some browsers restrict
-PWA install to https — if so use Option 1, or a tunnel that provides https.
 
-## Keeping phone & PC in sync
+## Backups & safety
 
-The data format is **identical** to the desktop `Evalue.json`:
+Your data is encrypted and lives **only on this device** — there's no cloud sync.
+**If you forget the master password, the on-device data can't be recovered** (no
+backdoor). So:
 
-- **Phone → PC:** Data tab → *Download Evalue.json* (or *Copy JSON*) → replace
-  the file next to `Evalue_Beta_Phase.py`.
-- **PC → Phone:** Data tab → *Import* → pick/paste your PC's `Evalue.json` →
-  *Replace all* (or *Merge*).
+- **Export a backup** regularly (Data tab → download the JSON, or the `.xls`).
+  The export is plain text, so it survives a forgotten password.
+- Recovery if you forget: **Forgot password → Reset** (wipes & sets a new
+  password) → **Import** your last backup.
+- Keep that backup file somewhere you trust, since it is unencrypted.
 
-The phone works fully offline on its own; syncing is only when you want the two
-to match.
+## Rebuilding the docs
+
+```bash
+python3 docs/build_docs.py   # regenerates docs/Evalue_Documentation.odt
+```
+Edit `build_docs.py`, never the `.odt`. Commit both.

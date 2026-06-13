@@ -121,29 +121,25 @@ def pagebreak():
 # ===========================================================================
 
 title("Evalue — Personal Finance Tracker")
-subtitle("Complete documentation · CLI · Desktop dashboard · Offline, encrypted mobile app (freelancing, budgets & pools) · 2026-06-13")
+subtitle("Complete documentation · Offline, encrypted mobile app (freelancing, budgets & pools) · 2026-06-13")
 
-p("This document is the single, complete reference for the Evalue project as it stands today. "
-  "Evalue began as a command-line expense tracker and has grown into a personal-finance app "
-  "built around Deepaansh's freelancing income: it records what you earn per project, splits "
-  "each payment into tax / investment / personal pots, derives a monthly spending budget from "
-  "the money you have actually **received**, auto-covers overspend from a buffer, and grows an "
-  "emergency fund — all offline on the phone, now behind a **master-password lock with the "
-  "data encrypted at rest**. This reference covers every component, the full data model, the "
-  "security layer, the money engine rule-by-rule, the UI, how it was tested, and how to run and "
-  "deploy it. Note: the earlier sample data was placeholder and has been removed; the app now "
-  "starts fresh from June 2026.")
+p("This document is the single, complete reference for the Evalue app. Evalue is a "
+  "personal-finance app built around freelancing income: it records what you earn per project, "
+  "splits each received payment into tax / investment / personal pots, derives a monthly "
+  "spending budget from the money you have actually **received**, auto-covers overspend from a "
+  "buffer, and grows an emergency fund — all offline on the phone, behind a **master-password "
+  "lock with the data encrypted at rest**. This reference covers the data model, the security "
+  "layer, the money engine rule-by-rule, the UI, how it was tested, and how to run and deploy "
+  "it. Note: the earlier sample data was placeholder and has been removed; the app starts fresh "
+  "from June 2026.")
 
 # ---- Contents ----
 h(1, "Contents")
 numbers([
     "Overview (what Evalue is, in one minute)",
-    "The three components (one project, three faces)",
     "The data model (Evalue's stored state)",
     "Fresh start — the placeholder data was removed",
-    "The original CLI application (Evalue_Beta_Phase.py)",
-    "The desktop web dashboard",
-    "The mobile app — structure & navigation",
+    "The app — structure & navigation",
     "Security — the password lock & encryption at rest",
     "The freelancing / earnings module (projects, Templates 1 & 2)",
     "The money engine — every rule (the heart of Evalue)",
@@ -165,44 +161,27 @@ numbers([
     "Appendix A — file tree & sizes",
     "Appendix B — useful commands",
     "Appendix C — colour palette & design tokens",
-    "Appendix D — complete reference (methods, functions, columns)",
+    "Appendix D — complete reference (functions, columns)",
 ])
 
 # ===========================================================================
 pagebreak()
 h(1, "1. Overview (what Evalue is, in one minute)")
 p("Evalue answers two questions for a freelancer: **how much have I actually made, and how "
-  "much can I safely spend?** You log each piece of freelance work in a project folder; when "
-  "its payment lands you mark it **Received**. Received money is split — **30% Tax, 50% "
-  "Invest, 20% Personal** — and the Personal slice is split again into a **monthly spending "
-  "budget, a buffer, and an emergency-fund top-up**. Day-to-day spending then draws against "
-  "that budget, with the buffer quietly covering anything over a category's cap.")
+  "much can I safely spend?** You log freelance work in project folders; when a payment lands "
+  "you mark it **Received**. Received money is split — **30% Tax, 50% Invest, 20% Personal** — "
+  "and the Personal slice is split again into a **monthly spending budget, a buffer, and an "
+  "emergency-fund top-up**. Day-to-day spending then draws against that budget, with the buffer "
+  "quietly covering anything over a category's cap.")
 p("Everything runs on the phone, fully offline. The whole dataset is **encrypted at rest** and "
-  "the app opens behind a **master password**. There are three faces to the project (next "
-  "section), but the **mobile app** is where all the freelancing, budgeting and security "
-  "features live.")
+  "the app opens behind a **master password**. It is an installable Progressive Web App.")
 
 # ===========================================================================
-h(1, "2. The three components (one project, three faces)")
-table(
-    ["Component", "What it is", "Where it runs", "Data store"],
-    [
-        ["CLI engine", "Evalue_Beta_Phase.py — the original menu-driven tracker", "Terminal (PC)", "Evalue.json (file)"],
-        ["Desktop dashboard", "evalue_server.py + dashboard.html — charts over the JSON", "Local browser via a Python server", "Evalue.json (same file)"],
-        ["Mobile app", "evalue_mobile/ — installable, encrypted, offline PWA (the main app)", "Phone / laptop browser, home-screen app", "Phone localStorage (encrypted)"],
-    ],
-)
-p("The CLI and the desktop dashboard share the same file on disk. The mobile app keeps its own "
-  "encrypted copy in the browser's storage (a phone cannot read a file on the PC); the two are "
-  "bridged on demand with Import / Export. All the work described from section 7 onward is the "
-  "**mobile app**.")
-
-# ===========================================================================
-h(1, "3. The data model (Evalue's stored state)")
-p("Everything Evalue knows lives in one object. On the phone it is stored **encrypted** under "
+h(1, "2. The data model (Evalue's stored state)")
+p("Everything Evalue knows lives in one object, stored **encrypted** under "
   "`localStorage[\"evalue_data\"]` (an AES-GCM blob `iv:ciphertext`), with a small unencrypted "
   "meta record `localStorage[\"evalue_meta\"]` holding the salts + a one-way password verifier. "
-  "On the PC the same object is the plain `Evalue.json`. Its shape (decrypted):")
+  "Its shape (decrypted):")
 code(
 """{
   "data_by_date": {
@@ -212,7 +191,7 @@ code(
     }, ...
   },
   "monthly_allotment": { "MM/YYYY": { "Food": <int>, "Travel": <int>, "Extra": <int> } },
-  "saved_section": { "MM/YYYY": <num> },        // legacy (CLI), now unused by the app
+  "saved_section": { "MM/YYYY": <num> },        // legacy, unused by the app
   "earnings": {
     "projects": [ {
         "id": <int>, "name": "<text>", "created": "DD/MM/YYYY",
@@ -226,91 +205,59 @@ code(
 table(
     ["Key (localStorage)", "Meaning"],
     [
-        ["evalue_data", "The whole object above, AES-GCM encrypted (iv:ciphertext) on the phone."],
+        ["evalue_data", "The whole object above, AES-GCM encrypted (iv:ciphertext)."],
         ["evalue_meta", "Unencrypted: master_salt, master_verifier (one-way), enc_salt, iterations."],
         ["data_by_date", "Expenses per day per category; each entry is {amount, note}."],
         ["monthly_allotment", "Only holds MANUAL budget overrides; the normal budget is computed from earnings."],
-        ["saved_section", "Legacy CLI savings; the mobile app no longer uses it."],
+        ["saved_section", "Legacy; no longer used."],
         ["earnings.projects[]", "Project folders, each with a work log (Template 1) + allocation (Template 2)."],
         ["settings", "Emergency-fund cap (the 'min-max') and opening balance."],
     ],
 )
 
-h(2, "3.1 Template 1 — the work log (15 columns)")
+h(2, "2.1 Template 1 — the work log (15 columns)")
 table(
     ["Column", "Meaning / behaviour"],
     [
-        ["Month", "MM/YYYY, auto from Date (informational)"],
-        ["Date", "Work / initiation date (DD/MM/YYYY)"],
+        ["Month / Date", "MM/YYYY (auto from Date) / the work date (DD/MM/YYYY)"],
         ["Project / Task ID / Task No.", "Labels (Project defaults to the folder name)"],
-        ["Rate/hr, Hours", "Informational only — NEVER used in any calc (Hours is free text: '2 hr', '30 min')"],
-        ["USD", "Amount in USD"],
-        ["Conv. Rate", "USD→INR conversion rate"],
-        ["INR Received", "Auto = USD × Conv. Rate (editable)"],
-        ["Partner Share", "Auto = 45% of INR (editable)"],
-        ["My Share", "Auto = INR − Partner = 55% of INR (editable)"],
+        ["Rate/hr, Hours", "Informational only — NEVER used in any calc (Hours is free text)"],
+        ["USD / Conv. Rate / INR Received", "USD × Conv. Rate -> INR Received (auto, editable)"],
+        ["Partner Share / My Share", "Auto = 45% of INR / 55% of INR (editable)"],
         ["Bonus", "Added to your share"],
-        ["Received Date", "When the payment LANDED. Auto-set to today when Status → Received. Its month decides which pool the money funds."],
+        ["Received Date", "When the payment LANDED. Auto-set to today when Status -> Received. Its month decides which pool the money funds."],
         ["Status", "Received / Pending / Under Processing"],
     ],
 )
-h(2, "3.2 Template 2 — the allocation sheet (6 columns)")
+h(2, "2.2 Template 2 — the allocation sheet (6 columns)")
 table(
     ["Column", "Formula"],
     [
-        ["Date", "A date that has work-log entries"],
-        ["My Share / After Bonus", "Sum of My Share; After Bonus = My Share + Bonus"],
+        ["Date / My Share / After Bonus", "A dated task; sum of My Share; After Bonus = My Share + Bonus"],
         ["Tax (30%) / Personal (20%) / Invest (50%)", "Shares of After Bonus (auto, override-able)"],
     ],
 )
 
 # ===========================================================================
-h(1, "4. Fresh start — the placeholder data was removed")
-p("Earlier builds shipped with ~158 days of sample expenses and made-up savings. That dummy "
-  "data has been **deleted**. The app now seeds **empty** (`js/seed.js` holds no records) and "
-  "begins from **June 2026** — every figure you see is real. Carry data in via the Data tab's "
-  "Import; start over with Wipe.")
+h(1, "3. Fresh start — the placeholder data was removed")
+p("Earlier builds shipped with ~158 days of sample data. That dummy data has been **deleted**. "
+  "The app now seeds **empty** (`js/seed.js` holds no records) and begins from **June 2026** — "
+  "every figure you see is real. Carry data in via the Data tab's Import; start over with Wipe.")
 
 # ===========================================================================
 pagebreak()
-h(1, "5. The original CLI application (Evalue_Beta_Phase.py)")
-p("A single ~420-line Python file (one class, standard library only) that still runs in the "
-  "terminal. It is the project's origin and is kept intact.")
-bullets([
-    "Greets by time of day, then loops on a date prompt (DD/MM/YYYY), 'LogOut', or a "
-    "confidential delete code.",
-    "Listing ensures the day exists and runs a month hook (set a budget on the 1st; month-end "
-    "savings on the last day).",
-    "Expenses menu: Add / Delete / Display.",
-    "Legacy savings model: a hard-coded monthly pool of 2500 minus the month's spend — the "
-    "mobile app replaces this entirely with the earnings-driven engine (section 10).",
-    "Two confidential code strings are embedded in the source — treat as secrets, change before "
-    "publishing.",
-])
-
-# ===========================================================================
-h(1, "6. The desktop web dashboard")
-p("A separate, local dashboard: a zero-dependency Python server (`evalue_server.py`) serving "
-  "`dashboard.html` and a small JSON API over the same `Evalue.json`. It renders charts and "
-  "does basic add/delete. It is the read-mostly desktop view; the freelancing, money-engine "
-  "and security features live in the mobile app and are not part of the desktop dashboard.")
-code("""cd Evalue
-python3 evalue_server.py        # http://localhost:8000""")
-
-# ===========================================================================
-pagebreak()
-h(1, "7. The mobile app — structure & navigation")
-p("The mobile app (`evalue_mobile/`) is a Progressive Web App: static HTML/CSS/JS, installable "
-  "to the home screen, fully offline. It opens behind a lock screen (section 8); once unlocked, "
-  "a bottom bar has three destinations, the Add destination has a three-way toggle, and two "
-  "deeper detail views open from it.")
+h(1, "4. The app — structure & navigation")
+p("Evalue is a Progressive Web App: static HTML/CSS/JS, installable to the home screen, fully "
+  "offline. It opens behind a lock screen (section 5); once unlocked, a bottom bar has three "
+  "destinations, the Add destination has a three-way toggle, and two deeper detail views open "
+  "from it.")
 table(
     ["Destination", "Contents"],
     [
         ["Dashboard", "KPIs (incl. Net saved), the Freelance-earnings card, the Budget & pools card, the charts."],
-        ["Add → Earned", "The project folder list (default). Create / open projects; sort & filter."],
-        ["Add → Expense", "A day list (today on top). Open a day to add/see that day's spends."],
-        ["Add → Budget", "This month's auto-computed budget box + a manual override form."],
+        ["Add -> Earned", "The project folder list (default). Create / open projects; sort & filter."],
+        ["Add -> Expense", "A day list (today on top). Open a day to add/see that day's spends."],
+        ["Add -> Budget", "This month's auto-computed budget box + a manual override form."],
         ["Data", "Export (JSON & spreadsheet), Import, Emergency settings, Lock now, Reset / Wipe."],
         ["Project detail", "Template 1 work log + Template 2 allocation grids."],
         ["Day detail", "Add-expense form + that day's entries."],
@@ -319,12 +266,11 @@ table(
 
 # ===========================================================================
 pagebreak()
-h(1, "8. Security — the password lock & encryption at rest")
-p("The mobile app is gated by a **master password** and stores **all data encrypted** on the "
-  "phone (modelled on Deepaansh's Vault password-manager app). Implemented in `js/crypto.js` "
-  "with the browser's Web Crypto — which the installed PWA (https) and local testing "
-  "(localhost) both provide.")
-h(2, "8.1 How it works")
+h(1, "5. Security — the password lock & encryption at rest")
+p("The app is gated by a **master password** and stores **all data encrypted** on the phone. "
+  "Implemented in `js/crypto.js` with the browser's Web Crypto — which the installed PWA "
+  "(https) and local testing (localhost) both provide.")
+h(2, "5.1 How it works")
 bullets([
     "**Key derivation:** PBKDF2-HMAC-SHA256, 200,000 iterations.",
     "**Encryption at rest:** the whole dataset is encrypted with **AES-GCM**; `evalue_data` "
@@ -332,35 +278,32 @@ bullets([
     "**The password is never stored** — only a one-way **verifier** (a PBKDF2 hash with its own "
     "salt) is kept, to check the password on unlock.",
     "**Separate keys:** the AES key is derived with a DIFFERENT salt from the verifier, so the "
-    "stored verifier can never be used to decrypt the data.",
-    "**Key in memory only:** the decryption key lives in memory and is forgotten on lock or "
-    "close — so the app **re-locks every time you open it** and asks for the password.",
+    "verifier can never be used to decrypt the data.",
+    "**Key in memory only:** the key is forgotten on lock or close — so the app **re-locks "
+    "every time you open it** and asks for the password.",
 ])
-h(2, "8.2 Screens & controls")
+h(2, "5.2 Screens & controls")
 bullets([
-    "**Setup** (first run) — create the password (min 6 chars), which derives the key and "
-    "encrypts the initial data.",
-    "**Unlock** (every open) — enter the password; a wrong password is rejected, the right one "
-    "decrypts the data into memory.",
+    "**Setup** (first run) — create the password (min 6 chars).",
+    "**Unlock** (every open) — a wrong password is rejected; the right one decrypts the data.",
     "**Lock now** — a button in the Data tab locks immediately.",
     "**Forgot password? Reset** — wipes the encrypted data + password so a NEW password can be "
-    "set. It is an escape hatch, not recovery: the old data is unrecoverable.",
+    "set. An escape hatch, not recovery: the old data is unrecoverable.",
 ])
-h(2, "8.3 The backup reminder")
-p("Because real encryption has no backdoor, **forgetting the password means the on-device data "
+h(2, "5.3 The backup reminder")
+p("Real encryption has no backdoor, so **forgetting the password means the on-device data "
   "cannot be recovered**. Right after the password is created, a one-time modal reminds you to "
   "**export a backup** (the export is plain text, so it survives a forgotten password). The "
-  "recovery path is therefore: Reset → set a new password → Import your last backup. Keep that "
-  "export somewhere you trust, since it is unencrypted.")
-h(2, "8.4 Privacy")
-p("The app makes **zero external network calls**, so nothing about your finances ever leaves "
-  "the phone, and the data at rest is encrypted. Trade-off: there is no automatic cloud backup "
-  "— you own the backup via Export.")
+  "recovery path is: Reset -> set a new password -> Import your last backup.")
+h(2, "5.4 Privacy")
+p("The app makes **zero external network calls**, so nothing ever leaves the phone, and the "
+  "data at rest is encrypted. Trade-off: there is no automatic cloud backup — you own the "
+  "backup via Export.")
 
 # ===========================================================================
 pagebreak()
-h(1, "9. The freelancing / earnings module (projects, Templates 1 & 2)")
-h(2, "9.1 Projects")
+h(1, "6. The freelancing / earnings module (projects, Templates 1 & 2)")
+h(2, "6.1 Projects")
 p("Each engagement is a **project folder**. The list shows each project's after-bonus total "
   "coloured by payment status, with a tag:")
 table(
@@ -371,68 +314,65 @@ table(
         ["Received (all tasks received)", "Green", "- Received"],
     ],
 )
-p("**Sort** by Date, Duration, Amount or Month (asc/desc). **Filter** by status with a separate "
-  "dropdown. Sorting by **Month** adds a 'Received by month' summary of what landed each month.")
-h(2, "9.2 The calculation chain (Template 1)")
+p("**Sort** by Date, Duration, Amount or Month (asc/desc). **Filter** by status with a "
+  "separate dropdown. Sorting by **Month** adds a 'Received by month' summary of what landed "
+  "each month.")
+h(2, "6.2 The calculation chain (Template 1)")
 p("Enter **USD** and the **Conversion Rate**; everything else cascades (each still editable):")
 code(
-"""USD × Conv. Rate         -> INR Received
-INR Received × 45%       -> Partner Share
-INR Received − Partner   -> My Share        (= 55% of INR)
+"""USD x Conv. Rate         -> INR Received
+INR Received x 45%       -> Partner Share
+INR Received - Partner   -> My Share        (= 55% of INR)
 My Share + Bonus         -> After Bonus""")
-h(2, "9.3 The allocation (Template 2)")
+h(2, "6.3 The allocation (Template 2)")
 p("Per date, After Bonus splits **Tax 30% / Personal 20% / Invest 50%** (auto, override-able; "
   "overrides survive log edits). The budget engine reads the **Received work log** directly, so "
   "Template 2 is a per-date breakdown reference — the pools always reflect real received money.")
 
 # ===========================================================================
 pagebreak()
-h(1, "10. The money engine — every rule (the heart of Evalue)")
+h(1, "7. The money engine — every rule (the heart of Evalue)")
 p("A pure, unit-tested module (`js/finance.js`) with no DOM or storage. Given the data and "
   "settings, it produces each month's pools and the running balances.")
-h(2, "10.1 Splits")
+h(2, "7.1 Splits")
 bullets([
-    "**After Bonus → Tax 30% · Invest 50% · Personal 20%.**",
-    "**Personal → Budget 25% · Buffer 25% · Emergency/Invest 50%.**",
-    "**Budget pool → Food 33% · Travel 22% · Extra 45%** (Extra padded for exam / submission "
+    "**After Bonus -> Tax 30% · Invest 50% · Personal 20%.**",
+    "**Personal -> Budget 25% · Buffer 25% · Emergency/Invest 50%.**",
+    "**Budget pool -> Food 33% · Travel 22% · Extra 45%** (Extra padded for exam / submission "
     "seasons).",
 ])
-h(2, "10.2 Timing — a payment funds the month it is RECEIVED")
+h(2, "7.2 Timing — a payment funds the month it is RECEIVED")
 p("Only **Received** payments fund anything. A payment is allocated to the month of its "
   "**Received Date** — work on 23 May approved on 2 June funds the **June** pool. There is no "
   "previous-month shift. If a payment is not received before a month ends, it falls into the "
   "later month it is actually received.")
-h(2, "10.3 Budget & buffer")
+h(2, "7.3 Budget & buffer")
 bullets([
     "**Budget pool (month M)** = 25% of the Personal received in M, split 33/22/45 — the caps.",
     "**Buffer pool (month M)** = 25% of the Personal received in M; it AUTO-COVERS overspend "
-    "beyond a category's cap (not a category you spend from). If exhausted, the excess shows as "
-    "uncovered.",
+    "beyond a category's cap. If exhausted, the excess shows as uncovered.",
 ])
-h(2, "10.4 Emergency fund (the waterfall)")
+h(2, "7.4 Emergency fund (the waterfall)")
 bullets([
     "Each month the **50% of Personal** first tops the **Emergency fund** toward its **cap** "
     "(setting; default Rs.50,000).",
-    "Whatever is over the cap **spills into Investment**.",
-    "A drawn-down fund **refills to the cap first** before any spill.",
-    "The balance **carries forward** month to month; an **opening balance** setting seeds "
-    "pre-Evalue savings.",
+    "Whatever is over the cap **spills into Investment**; a drawn-down fund **refills to the "
+    "cap first**.",
+    "The balance **carries forward**; an **opening balance** setting seeds prior savings.",
 ])
-h(2, "10.5 Month-end leftovers & manual override")
+h(2, "7.5 Leftovers, manual override & net position")
 bullets([
-    "For **completed** months, unspent budget + leftover buffer sweep **to Emergency first** "
-    "(toward the cap), then **to Investment**.",
+    "For **completed** months, unspent budget + leftover buffer sweep **to Emergency first**, "
+    "then **to Investment**.",
     "A **manual budget** for a month replaces that month's auto caps; buffer and emergency stay "
-    "earnings-driven.",
+    "auto.",
+    "**Net saved** = available (budget + buffer) − spent over the period — the reverse of "
+    "spending; it can go negative if you overspend beyond the buffer.",
 ])
-h(2, "10.6 Net position")
-p("The dashboard's **Net saved** is the reverse of spending: **money available (budget + "
-  "buffer) minus what's spent** over the selected period. Spend nothing and you keep it all; "
-  "every rupee spent deducts. It can go negative if you overspend beyond the buffer.")
 
 # ===========================================================================
 pagebreak()
-h(1, "11. The dashboard — KPIs, earnings, budget & pools, charts")
+h(1, "8. The dashboard — KPIs, earnings, budget & pools, charts")
 p("The dashboard recomputes every time it is opened.")
 table(
     ["Element", "Shows"],
@@ -440,26 +380,26 @@ table(
         ["KPI: Total spent / Avg per day", "Spend over the range; average + top category"],
         ["KPI: Net saved", "Available (budget + buffer) − spent (reverse of spending)"],
         ["KPI: Invested", "The running Investment pot"],
-        ["Earnings card", "Received / Pending / Processing / Received-this-month (by received date)"],
+        ["Freelance-earnings card", "Received / Pending / Processing / Received-this-month (by received date)"],
         ["Budget & pools card", "Per-category caps vs spend (buffer covers); Buffer, Emergency, Investment, Tax"],
         ["Charts", "Spending over time, Cumulative, Category split, Net position by month, Budget vs actual, Spend by month & category"],
     ],
 )
 
 # ===========================================================================
-h(1, "12. Expenses — the day list, notes & a day's detail")
+h(1, "9. Expenses — the day list, notes & a day's detail")
 p("The Expense tab is a **day list** — one card per day, **today always on top**, each showing "
   "that day's total and entry count. Tap a day for its detail: an add-expense form (category, "
   "amount and a **note** for what it was for) plus that day's entries with delete.")
 
 # ===========================================================================
-h(1, "13. The Budget tab — auto budget + manual override")
+h(1, "10. The Budget tab — auto budget + manual override")
 p("A box shows **this month's budget**, auto-computed from the Personal received this month "
   "(total + per-category caps with spend/over indicators), updating itself as payments arrive. "
   "Below it, a form **manually overrides** the caps for a month, with 'Back to auto'.")
 
 # ===========================================================================
-h(1, "14. Settings & the emergency fund")
+h(1, "11. Settings & the emergency fund")
 p("In the Data tab, the **Emergency fund** card shows the **live balance** (opening + "
   "auto-accumulated, against the cap) with a progress bar, and explains it fills itself from "
   "50% of each month's Personal. Two editable fields are the **limits**, not the balance:")
@@ -470,7 +410,7 @@ bullets([
 ])
 
 # ===========================================================================
-h(1, "15. Exporting project data to a spreadsheet")
+h(1, "12. Exporting project data to a spreadsheet")
 p("The Data tab downloads the project data as a spreadsheet. Spreadsheets cannot nest "
   "'sub-sheets', so the structure is **two tabs per month**: **'<Month> Log'** (Template 1, "
   "every task entry) and **'<Month> Eval'** (Template 2, the allocations). It is generated as a "
@@ -478,27 +418,26 @@ p("The Data tab downloads the project data as a spreadsheet. Spreadsheets cannot
   "Excel, Google Sheets and LibreOffice.")
 
 # ===========================================================================
-h(1, "16. Data, backup & sync (Import / Export)")
+h(1, "13. Data, backup & sync (Import / Export)")
 bullets([
-    "**Export** the full state as `Evalue.json` (download or copy), or the projects as `.xls`. "
+    "**Export** the full state as a JSON backup (download or copy), or the projects as `.xls`. "
     "A one-time reminder to export appears right after you set your password.",
     "**Import** a JSON file or pasted text — Replace all, or Merge (incoming wins per "
     "day / month / project name).",
     "**Reset to seed** (empty) or **Wipe all** to clear the data (keeps the password).",
-    "Phone and PC keep independent copies (same JSON shape); move data either way with "
-    "Export / Import.",
+    "Everything stays on the phone; a backup is the only copy off-device.",
 ])
 
 # ===========================================================================
-h(1, "17. The logo")
+h(1, "14. The logo")
 p("A **summation sign (Sigma)** standing in for the 'E' of Evalue, with **two vertical bars "
   "dropping through it** like a dollar sign — money without a national currency symbol. White "
-  "on the blue→purple gradient. It is an inline SVG in the headers and PNG app icons "
+  "on the blue->purple gradient. It is an inline SVG in the headers and PNG app icons "
   "(192 / 512 / maskable-512).")
 
 # ===========================================================================
 pagebreak()
-h(1, "18. Offline / PWA mechanics")
+h(1, "15. Offline / PWA mechanics")
 bullets([
     "A **service worker** (`sw.js`, cache `evalue-v15`) pre-caches the whole app shell on first "
     "load and serves it cache-first — fully offline thereafter.",
@@ -510,10 +449,10 @@ bullets([
 ])
 
 # ===========================================================================
-h(1, "19. Testing — engine unit tests + in-browser checks")
+h(1, "16. Testing — engine unit tests + in-browser checks")
 p("The money engine was unit-tested as a pure function, and every UI flow — including the lock "
   "layer — was driven in a real browser. All checks passed.")
-h(2, "19.1 Engine unit tests (finance.js)")
+h(2, "16.1 Engine unit tests (finance.js)")
 table(
     ["Scenario", "Result"],
     [
@@ -525,7 +464,7 @@ table(
         ["Manual override replaces caps; buffer/emergency stay auto", "Pass"],
     ],
 )
-h(2, "19.2 In-browser checks")
+h(2, "16.2 In-browser checks")
 table(
     ["Check", "Result"],
     [
@@ -533,22 +472,19 @@ table(
         ["Mark Received -> Received Date auto = today -> caps fill", "Pass"],
         ["Status colours/tags, Sort + Status filter, Received-by-month", "Pass"],
         ["Day list (today on top) + day detail add/delete + notes", "Pass"],
-        ["Budget tab auto box + manual override", "Pass"],
-        ["Net saved = available - spent", "Pass"],
+        ["Budget tab auto box + manual override; Net saved = available - spent", "Pass"],
         ["Project export -> valid 2-tabs-per-month .xls", "Pass"],
         ["Setup -> data encrypted at rest (iv:ciphertext, no plaintext)", "Pass"],
-        ["Lock/reload -> Unlock screen; wrong password rejected", "Pass"],
-        ["Correct password -> decrypts, data intact", "Pass"],
-        ["Forgot-password reset -> fresh setup re-encrypts", "Pass"],
-        ["Backup reminder shows after setup, not on unlock", "Pass"],
+        ["Lock/reload -> Unlock screen; wrong password rejected; right decrypts", "Pass"],
+        ["Forgot-password reset -> fresh setup re-encrypts; backup reminder after setup", "Pass"],
         ["Loads & runs offline with the server stopped; zero external calls", "Pass"],
     ],
 )
 
 # ===========================================================================
-h(1, "20. Deployment (GitHub Pages, install)")
-p("The mobile app must be served from a secure context (https or localhost) — required for both "
-  "the service worker AND the Web Crypto used by the lock layer. Recommended: GitHub Pages.")
+h(1, "17. Deployment (GitHub Pages, install)")
+p("The app must be served from a secure context (https or localhost) — required for both the "
+  "service worker AND the Web Crypto used by the lock. Recommended: GitHub Pages.")
 numbers([
     "Push the repo and enable Pages (Settings -> Pages -> deploy from a branch -> root).",
     "Open `https://<user>.github.io/<repo>/evalue_mobile/` on the phone (keep the trailing slash).",
@@ -559,7 +495,7 @@ p("Free-plan Pages needs a public repo to publish; you can switch it private aft
   "Local test: `cd evalue_mobile && python3 -m http.server 8099`.")
 
 # ===========================================================================
-h(1, "21. Usage guide")
+h(1, "18. Usage guide")
 numbers([
     "First open -> create your master password (the backup reminder appears).",
     "Add -> Earned -> create a project; add a work row; type USD + Conv. Rate.",
@@ -571,7 +507,7 @@ numbers([
 
 # ===========================================================================
 pagebreak()
-h(1, "22. Edge cases, gotchas & the timing model")
+h(1, "19. Edge cases, gotchas & the timing model")
 table(
     ["Situation", "What happens"],
     [
@@ -588,20 +524,20 @@ table(
 )
 
 # ===========================================================================
-h(1, "23. Known limitations & deferred items")
+h(1, "20. Known limitations & deferred items")
 bullets([
     "**Emergency withdrawals** are not implemented yet (deferred). The fund only fills; the "
     "engine already supports refill-to-cap once withdrawals are added.",
     "**Forgetting the password loses on-device data** (no backdoor) — mitigated by Export.",
-    "**Phone and PC don't auto-sync** — by design; bridge with Import / Export.",
-    "**The desktop dashboard** lacks the earnings / money-engine / lock features (mobile-only).",
+    "**No cloud sync / auto-backup** — by design; you own the backup via Export/Import.",
     "**Template 2 overrides** don't change the budget (the engine uses the received work log).",
-    "**Biometric unlock / auto-lock timer / change-password** are not built yet (easy follow-ups).",
+    "**Biometric unlock / auto-lock timer / change-password** are not built yet (easy "
+    "follow-ups).",
 ])
 
 # ===========================================================================
-h(1, "24. Roadmap & future plans")
-h(2, "24.1 Done")
+h(1, "21. Roadmap & future plans")
+h(2, "21.1 Done")
 bullets([
     "Freelance projects, Templates 1 & 2, the USD->INR->45/55 chain, status tracking.",
     "The earnings-driven money engine (received-date timing, 33/22/45, buffer auto-cover, "
@@ -611,17 +547,16 @@ bullets([
     "**Master-password lock + AES-GCM encryption at rest, with a setup backup reminder.**",
     "Bespoke logo; fully offline PWA.",
 ])
-h(2, "24.2 Next candidates")
+h(2, "21.2 Next candidates")
 bullets([
     "**Emergency withdrawals**; **biometric unlock** (WebAuthn); **auto-lock timer**; "
     "**change-password**.",
-    "**Phone<->PC sync** over a private tunnel or same Wi-Fi.",
     "**Configurable split percentages** as settings.",
     "**Investment / tax dashboards** and longer-horizon analytics.",
 ])
 
 # ===========================================================================
-h(1, "25. Glossary")
+h(1, "22. Glossary")
 table(
     ["Term", "Meaning"],
     [
@@ -642,11 +577,7 @@ pagebreak()
 h(1, "Appendix A — file tree & sizes")
 code(
 """Evalue/
-├── Evalue_Beta_Phase.py      ← original CLI engine
-├── Evalue.json               ← CLI / desktop data file
 ├── README.md  ·  .gitignore
-├── evalue_server.py          ← desktop dashboard server (stdlib only)
-├── dashboard.html            ← desktop dashboard page
 ├── evalue_mobile/            ← the offline, encrypted app (PWA)
 │   ├── index.html
 │   ├── manifest.webmanifest  ·  sw.js  (cache evalue-v15)
@@ -667,11 +598,7 @@ code(
 
 h(1, "Appendix B — useful commands")
 code(
-"""# CLI
-python3 Evalue_Beta_Phase.py
-# Desktop dashboard
-python3 evalue_server.py            # http://localhost:8000
-# Mobile app — local test
+"""# Run / test the app locally
 cd evalue_mobile && python3 -m http.server 8099
 # Regenerate this documentation
 python3 docs/build_docs.py""")
