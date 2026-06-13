@@ -14,7 +14,7 @@ const num = EvalueStore.num;
 const TODAY = EvalueStore.today();              // DD/MM/YYYY
 const CUR_MONTH = EvalueStore.monthOf(TODAY);   // MM/YYYY
 
-let DATA = EvalueStore.init();
+let DATA = { data_by_date: {}, monthly_allotment: {}, saved_section: {}, earnings: { projects: [], nextId: 1 }, settings: { emergencyCap: 50000, emergencyStart: 0 } };
 let selectedCat = "Food";
 let addMode = "expense";
 let currentProjectId = null;
@@ -664,11 +664,7 @@ function wire() {
   });
 
   // export
-  $("downloadBtn").addEventListener("click", () => {
-    const blob = new Blob([EvalueStore.exportJSON()], { type: "application/json" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Evalue.json"; a.click(); URL.revokeObjectURL(a.href);
-    toast("Downloaded Evalue.json ✓");
-  });
+  $("downloadBtn").addEventListener("click", downloadBackup);
   $("copyBtn").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(EvalueStore.exportJSON()); toast("Copied ✓"); }
     catch { $("exportArea").select(); toast("Select + copy from the box", false); }
@@ -706,15 +702,71 @@ function wire() {
   });
 }
 
-// ---------- boot ----------
-(function init() {
+// ---------- backup ----------
+function downloadBackup() {
+  const blob = new Blob([EvalueStore.exportJSON()], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Evalue.json"; a.click(); URL.revokeObjectURL(a.href);
+  toast("Downloaded Evalue.json ✓");
+}
+function showBackupReminder() { $("backupReminder").hidden = false; }
+function hideBackupReminder() { $("backupReminder").hidden = true; }
+
+// ---------- lock screen + boot gating ----------
+function showLock(which) {
+  document.body.classList.add("locked");
+  $("setupForm").hidden = which !== "setup";
+  $("unlockForm").hidden = which !== "unlock";
+  const f = which === "setup" ? "setupPass" : "unlockPass";
+  setTimeout(() => { try { $(f).focus(); } catch (e) {} }, 60);
+}
+function route() {
+  if (!EvalueStore.isInitialised()) return showLock("setup");
+  if (!EvalueStore.isUnlocked()) return showLock("unlock");
+  enterApp();
+}
+function enterApp() {
+  document.body.classList.remove("locked");
   const st = EvalueStore.getSettings();
   $("setEmerCap").value = st.emergencyCap;
   $("setEmerStart").value = st.emergencyStart;
-  wire();
   setAddMode("earned");   // freelancing is the primary entry — earnings drive the budget
   render();
+}
+function wireLock() {
+  $("setupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const p1 = $("setupPass").value, p2 = $("setupPass2").value, err = $("setupErr");
+    if (p1.length < 6) { err.textContent = "Use at least 6 characters."; return; }
+    if (p1 !== p2) { err.textContent = "Passwords don't match."; return; }
+    err.textContent = "Encrypting…";
+    try { await EvalueStore.createMaster(p1); $("setupPass").value = $("setupPass2").value = ""; err.textContent = ""; route(); showBackupReminder(); }
+    catch (ex) { err.textContent = ex.message; }
+  });
+  $("unlockForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("unlockErr");
+    err.textContent = "Checking…";
+    try {
+      const ok = await EvalueStore.unlock($("unlockPass").value);
+      if (!ok) { err.textContent = "Wrong password."; return; }
+      $("unlockPass").value = ""; err.textContent = ""; route();
+    } catch (ex) { err.textContent = ex.message; }
+  });
+  $("forgotBtn").addEventListener("click", () => {
+    if (!confirm("Reset wipes ALL data on this phone and lets you set a new password. This cannot be undone. Continue?")) return;
+    EvalueStore.factoryReset(); route();
+  });
+  $("lockBtn").addEventListener("click", () => { EvalueStore.lock(); route(); });
+  $("reminderExportBtn").addEventListener("click", () => { downloadBackup(); hideBackupReminder(); });
+  $("reminderLaterBtn").addEventListener("click", hideBackupReminder);
+}
+
+// ---------- boot ----------
+(function boot() {
+  wireLock();
+  wire();
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
   }
+  route();
 })();

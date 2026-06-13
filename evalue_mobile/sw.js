@@ -4,7 +4,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "evalue-v12";
+const CACHE_VERSION = "evalue-v15";
 const ASSETS = [
   ".",
   "index.html",
@@ -16,6 +16,7 @@ const ASSETS = [
   "js/seed.js",
   "js/finance.js",
   "js/xlsx.js",
+  "js/crypto.js",
   "js/store.js",
   "js/app.js",
   "icons/icon-192.png",
