@@ -18,6 +18,7 @@ let DATA = { data_by_date: {}, monthly_allotment: {}, saved_section: {}, earning
 let selectedCat = "Food";
 let addMode = "expense";
 let currentProjectId = null;
+let selectedMonth = null;   // "MM/YYYY" when a completed month is picked in Monthly mode
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,7 @@ const fmt2 = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFrac
 const parseDMY = (s) => { const [d, m, y] = s.split("/").map(Number); return new Date(y, m - 1, d); };
 const monthKey = (s) => EvalueStore.monthOf(s);
 const monthLabel = (mk) => { const [m, y] = mk.split("/"); return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "short", year: "2-digit" }); };
+const monthLabelLong = (mk) => { const [m, y] = mk.split("/"); return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" }); };
 const weekday = (dmy) => { const [d, m, y] = dmy.split("/").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-IN", { weekday: "short" }); };
 const sortDates = (a) => a.sort((x, y) => parseDMY(x) - parseDMY(y));
 const sortMonths = (a) => a.sort((x, y) => { const [mx, yx] = x.split("/").map(Number), [my, yy] = y.split("/").map(Number); return yx - yy || mx - my; });
@@ -35,10 +37,46 @@ const catTotal = (date, cat) => (DATA.data_by_date[date]?.[cat] || []).reduce((s
 const dayTotal = (date) => CATS.reduce((s, c) => s + catTotal(date, c), 0);
 function escapeHtml(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+// ---------- monthly snapshot mode ----------
+// In "Monthly" mode the dashboard reflects a single COMPLETED month exactly as
+// it stood on its final day (11:59pm). viewMonth() is that month, else the live
+// current month — so everything outside this mode behaves exactly as before.
+function monthlyActive() { return $("rangeSel").value === "monthly" && !!selectedMonth; }
+function viewMonth() { return monthlyActive() ? selectedMonth : CUR_MONTH; }
+
+// A copy of the data trimmed to everything on/before the last instant of month
+// `mk` — for a true end-of-month snapshot, later expenses and payments received
+// in a later month must not count.
+function dataUpTo(mk) {
+  const full = EvalueStore.getData();
+  if (!mk) return full;
+  const [m, y] = mk.split("/").map(Number);
+  const end = new Date(y, m, 0, 23, 59, 59, 999).getTime();   // last instant of month mk
+  const out = Object.assign({}, full);
+  out.data_by_date = {};
+  for (const d of Object.keys(full.data_by_date))
+    if (parseDMY(d).getTime() <= end) out.data_by_date[d] = full.data_by_date[d];
+  const e = full.earnings || { projects: [], nextId: 1 };
+  out.earnings = {
+    nextId: e.nextId,
+    projects: (e.projects || []).map((p) => Object.assign({}, p, {
+      log: (p.log || []).filter((r) => {
+        if (r.status !== "Received") return true;             // non-received never funds a month
+        const rm = monthKey(r.receivedDate || r.date);
+        return rm && EvalueFinance.cmpMonth(rm, mk) <= 0;      // received on/before this month
+      }),
+    })),
+  };
+  return out;
+}
+function viewData() { return monthlyActive() ? dataUpTo(selectedMonth) : EvalueStore.getData(); }
+function finForView() { return EvalueFinance.compute(viewData(), EvalueStore.getSettings(), viewMonth()); }
+
 // ---------- date range (anchored to the REAL current month) ----------
 function activeDates() {
   let dates = sortDates(Object.keys(DATA.data_by_date));
   const sel = $("rangeSel").value;
+  if (sel === "monthly") return selectedMonth ? dates.filter((d) => monthKey(d) === selectedMonth) : dates;
   if (sel === "all" || !dates.length) return dates;
   if (sel === "1") return dates.filter((d) => monthKey(d) === CUR_MONTH);
   const [cm, cy] = CUR_MONTH.split("/").map(Number);
@@ -46,12 +84,13 @@ function activeDates() {
   return dates.filter((d) => parseDMY(d) >= cutoff);
 }
 
-function monthlySpend() {
+function monthlySpend(dbd) {
+  dbd = dbd || DATA.data_by_date;
   const out = {};
-  for (const d of Object.keys(DATA.data_by_date)) {
+  for (const d of Object.keys(dbd)) {
     const mk = monthKey(d);
     out[mk] = out[mk] || { Food: 0, Travel: 0, Extra: 0 };
-    for (const c of CATS) out[mk][c] += catTotal(d, c);
+    for (const c of CATS) out[mk][c] += (dbd[d]?.[c] || []).reduce((s, e) => s + amtOf(e), 0);
   }
   return out;
 }
@@ -68,6 +107,7 @@ function toast(msg, ok = true) {
 // months covered by the current range selector (null = all)
 function rangeMonthKeys() {
   const sel = $("rangeSel").value;
+  if (sel === "monthly") return selectedMonth ? [selectedMonth] : null;
   if (sel === "1") return [CUR_MONTH];
   if (sel === "3") return [EvalueFinance.prevMonth(EvalueFinance.prevMonth(CUR_MONTH)), EvalueFinance.prevMonth(CUR_MONTH), CUR_MONTH];
   return null; // all time
@@ -82,7 +122,7 @@ function renderKpis(dates) {
 
   // NET POSITION = money available to spend (budget + buffer) MINUS what's spent.
   // Spend 0 -> you keep all of it; every rupee spent deducts from the saved figure.
-  const fin = EvalueFinance.compute(DATA, EvalueStore.getSettings(), CUR_MONTH);
+  const fin = finForView();
   const rm = rangeMonthKeys();
   let available = 0;
   for (const m of fin.perMonth) if (rm === null || rm.includes(m.month)) available += m.budgetPool + m.bufferPool;
@@ -100,21 +140,22 @@ function renderKpis(dates) {
 }
 
 // ---------- earnings summary (dashboard) ----------
-function earningsSummary() {
-  const projects = EvalueStore.listProjects();
+function earningsSummary(projects, month) {
+  projects = projects || EvalueStore.listProjects();
+  month = month || CUR_MONTH;
   let received = 0, pending = 0, processing = 0, monthReceived = 0;
   for (const pr of projects) for (const r of pr.log) {
     const ab = num(r.myShare) + num(r.bonus);
     if (r.status === "Received") {
       received += ab;
-      if (monthKey(r.receivedDate || r.date) === CUR_MONTH) monthReceived += ab;  // by RECEIVED date
+      if (monthKey(r.receivedDate || r.date) === month) monthReceived += ab;  // by RECEIVED date
     } else if (r.status === "Under Processing") processing += ab;
     else pending += ab;
   }
   return { count: projects.length, received, pending, processing, monthReceived };
 }
 function renderEarnings() {
-  const s = earningsSummary();
+  const s = earningsSummary(viewData().earnings.projects, viewMonth());
   const card = $("earnCard");
   if (!s.count) { card.hidden = true; return; }
   card.hidden = false;
@@ -122,7 +163,7 @@ function renderEarnings() {
     { label: "Received", value: fmt(s.received), sub: `${s.count} project${s.count > 1 ? "s" : ""}`, cls: "pos" },
     { label: "Pending", value: fmt(s.pending), sub: "awaiting payment", cls: s.pending > 0 ? "neg" : "" },
     { label: "Processing", value: fmt(s.processing), sub: "under processing", cls: s.processing > 0 ? "warn" : "" },
-    { label: "Received this month", value: fmt(s.monthReceived), sub: monthLabel(CUR_MONTH) },
+    { label: "Received this month", value: fmt(s.monthReceived), sub: monthLabel(viewMonth()) },
   ];
   $("earnKpis").innerHTML = cards.map((c) => `
     <div class="mini-kpi"><div class="label">${c.label}</div>
@@ -132,13 +173,13 @@ function renderEarnings() {
 // ---------- budget & pools (earnings-driven) ----------
 function renderPools() {
   const card = $("poolsCard");
-  const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+  const fin = finForView();
   const cur = fin.current;
   const anySpend = (m) => m && (m.spend.Food || m.spend.Travel || m.spend.Extra);
   const hasActivity = fin.perMonth.some((m) => m.fund > 0 || anySpend(m)) || fin.emergency > 0 || fin.investTotal > 0;
   if (!hasActivity || !cur) { card.hidden = true; return; }
   card.hidden = false;
-  $("poolsMonth").textContent = monthLabel(CUR_MONTH);
+  $("poolsMonth").textContent = monthLabel(viewMonth());
 
   const catRows = CATS.map((c) => {
     const cap = cur.caps[c], spent = cur.spend[c], rem = cur.remainingCap[c];
@@ -197,7 +238,7 @@ function renderDoughnut(dates) {
     options: { ...baseOpts, cutout: "60%", plugins: { legend: { position: "bottom", labels: { boxWidth: 12, font: { size: 11 } } }, tooltip: { callbacks: { label: (c) => c.label + ": " + fmt(c.parsed) } } } } });
 }
 function renderSavings() {
-  const fin = EvalueFinance.compute(DATA, EvalueStore.getSettings(), CUR_MONTH);
+  const fin = finForView();
   const rows = fin.perMonth.filter((m) => (m.budgetPool + m.bufferPool) > 0 || m.spend.Food || m.spend.Travel || m.spend.Extra);
   const months = rows.map((m) => m.month);
   const vals = rows.map((m) => (m.budgetPool + m.bufferPool) - (m.spend.Food + m.spend.Travel + m.spend.Extra));
@@ -206,7 +247,7 @@ function renderSavings() {
       scales: { x: { ...gridOpt, ticks: { font: { size: 9 } } }, y: { ...gridOpt, ticks: { callback: (v) => "₹" + v, font: { size: 9 } } } } } });
 }
 function renderBudget() {
-  const fin = EvalueFinance.compute(DATA, EvalueStore.getSettings(), CUR_MONTH);
+  const fin = finForView();
   const rows = fin.perMonth.filter((m) => m.budgetPool > 0 || m.spend.Food || m.spend.Travel || m.spend.Extra);
   const months = rows.map((m) => m.month);
   const budget = rows.map((m) => m.budgetPool);
@@ -218,7 +259,7 @@ function renderBudget() {
       scales: { x: { ...gridOpt, ticks: { font: { size: 9 } } }, y: { ...gridOpt, ticks: { callback: (v) => "₹" + v, font: { size: 9 } } } } } });
 }
 function renderStack() {
-  const spend = monthlySpend();
+  const spend = monthlySpend(viewData().data_by_date);
   const months = sortMonths(Object.keys(spend));
   mount("stackChart", { type: "bar", data: { labels: months.map(monthLabel), datasets: CATS.map((c) => ({ label: c, data: months.map((m) => spend[m][c]), backgroundColor: COLORS[c], stack: "s", borderRadius: 2 })) },
     options: { ...baseOpts, plugins: { legend: { position: "top", labels: { boxWidth: 12, font: { size: 10 } } }, tooltip: { callbacks: { label: (c) => c.dataset.label + ": " + fmt(c.parsed.y) } } },
@@ -356,11 +397,32 @@ function exportProjectsExcel() {
   toast(`Exported ${ordered.length} month${ordered.length > 1 ? "s" : ""} ✓`);
 }
 
+// ---------- monthly snapshot picker (the side dropdown) ----------
+// Completed months = months that have activity and have already ended.
+function completedMonths() {
+  const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+  const ms = fin.perMonth.map((m) => m.month).filter((m) => EvalueFinance.cmpMonth(m, CUR_MONTH) < 0);
+  return [...new Set(ms)].sort((a, b) => EvalueFinance.cmpMonth(b, a)); // newest first
+}
+function populateMonthSel() {
+  const months = completedMonths();
+  const sel = $("monthSel");
+  if (!months.length) { sel.innerHTML = `<option value="">No ended months yet</option>`; selectedMonth = null; return; }
+  if (!selectedMonth || !months.includes(selectedMonth)) selectedMonth = months[0]; // default: most recent
+  sel.innerHTML = months.map((m) => `<option value="${m}" ${m === selectedMonth ? "selected" : ""}>${monthLabelLong(m)}</option>`).join("");
+}
+function onRangeChange() {
+  const monthly = $("rangeSel").value === "monthly";
+  if (monthly) populateMonthSel(); else selectedMonth = null;
+  $("monthSel").hidden = !monthly;
+  render();
+}
+
 // ---------- master render (dashboard) ----------
 function render() {
   DATA = EvalueStore.getData();
   const dates = activeDates();
-  $("subhead").textContent = `${weekday(TODAY)}, ${TODAY}`;
+  $("subhead").textContent = monthlyActive() ? `Snapshot · ${monthLabelLong(viewMonth())}` : `${weekday(TODAY)}, ${TODAY}`;
   renderKpis(dates);
   renderEarnings();
   renderPools();
@@ -437,15 +499,66 @@ function renderProjects() {
     return;
   }
   el.innerHTML = summary + list.map((pr) => {
-    const total = pr.log.reduce((a, r) => a + num(r.myShare) + num(r.bonus), 0);
     const n = pr.log.length;
     const st = projectStatus(pr), meta = PROJ_STATUS[st];
+
+    // task-status counts, the RECEIVED money, and the OUTSTANDING (not-yet-received) money
+    let receivedCount = 0, processingCount = 0, pendingCount = 0, receivedAmount = 0, outstandingAmount = 0;
+    for (const r of pr.log) {
+      const s = r.status || "Pending";
+      const ab = num(r.myShare) + num(r.bonus);
+      if (s === "Received") { receivedCount++; receivedAmount += ab; }
+      else if (s === "Under Processing") { processingCount++; outstandingAmount += ab; }
+      else { pendingCount++; outstandingAmount += ab; }
+    }
+    // amount shown: the received total once anything's received, else the outstanding total
+    const shownAmount = receivedCount > 0 ? receivedAmount : outstandingAmount;
+
+    // "since" = the EARLIEST task date in the log (fallback: project creation date)
+    const taskDates = pr.log.map((r) => r.date).filter(isDMY);
+    const sinceDate = taskDates.length
+      ? taskDates.reduce((min, d) => (parseDMY(d) < parseDMY(min) ? d : min))
+      : pr.created;
+
+    // latest received-payment date = MAX over the Received tasks only
+    const recvDates = pr.log.filter((r) => r.status === "Received")
+      .map((r) => r.receivedDate || r.date).filter(isDMY);
+    const maxReceived = recvDates.length
+      ? recvDates.reduce((max, d) => (parseDMY(d) > parseDMY(max) ? d : max))
+      : null;
+
+    // colour each count: received = green, processing = yellow, pending = red
+    const seg = (count, label, color) => `<span style="color:${color}">${count} ${label}</span>`;
+    const metaLine = n
+      ? `${seg(receivedCount, "received", "var(--good)")} · ${seg(processingCount, "processing", "var(--food)")} · ${seg(pendingCount, "pending", "var(--bad)")} · since ${sinceDate}`
+      : `no tasks yet · since ${pr.created}`;
+
+    // right amount = money actually received. Green once anything is in; otherwise
+    // ₹0 takes the colour of what's outstanding: pending→red, processing→yellow,
+    // a mix of both→orange, and no tasks at all→muted.
+    let amtColor;
+    if (receivedCount > 0) amtColor = "var(--good)";
+    else if (processingCount && pendingCount) amtColor = "var(--orange)";
+    else if (processingCount) amtColor = "var(--food)";
+    else if (pendingCount) amtColor = "var(--bad)";
+    else amtColor = "var(--muted)";
+
+    // right tag: latest received date if anything's in; the mixed bucket reads
+    // "Processing + Pending" (matching the orange amount); else the rollup status.
+    const mixedOutstanding = !receivedCount && processingCount && pendingCount;
+    const tagText = maxReceived ? `${maxReceived} - Received`
+      : mixedOutstanding ? "- Processing + Pending"
+      : `- ${meta.tag}`;
+    const tagColor = maxReceived ? "var(--good)"
+      : mixedOutstanding ? "var(--orange)"
+      : meta.color;
+
     return `<div class="proj-item" data-id="${pr.id}">
-      <div><div class="pname">${escapeHtml(pr.name)}</div><div class="pmeta">${n} task${n !== 1 ? "s" : ""} · since ${pr.created}</div></div>
+      <div><div class="pname">${escapeHtml(pr.name)}</div><div class="pmeta">${metaLine}</div></div>
       <div style="display:flex;align-items:center;">
         <div class="pval">
-          <div class="big" style="color:${meta.color}">${fmt(total)}</div>
-          <div class="ptag" style="color:${meta.color}">- ${meta.tag}</div>
+          <div class="big" style="color:${amtColor}">${fmt(shownAmount)}</div>
+          <div class="ptag" style="color:${tagColor}">${tagText}</div>
         </div>
         <span class="chev">›</span>
       </div></div>`;
@@ -540,7 +653,8 @@ function switchView(name, nav) {
 
 // ---------- events ----------
 function wire() {
-  $("rangeSel").addEventListener("change", render);
+  $("rangeSel").addEventListener("change", onRangeChange);
+  $("monthSel").addEventListener("change", () => { selectedMonth = $("monthSel").value || null; render(); });
 
   document.querySelectorAll(".nav button").forEach((b) =>
     b.addEventListener("click", () => switchView(b.dataset.view)));
@@ -567,12 +681,38 @@ function wire() {
     } catch (err) { toast(err.message, false); }
   });
 
+  // create a new expense for ANY date (defaults to today, but editable)
+  $("newExpenseBtn").addEventListener("click", () => {
+    const input = prompt("New expense — which date? (DD/MM/YYYY)", TODAY);
+    if (input == null) return;
+    const date = input.trim();
+    const real = /^\d{2}\/\d{2}\/\d{4}$/.test(date) && (() => {
+      const [d, m, y] = date.split("/").map(Number); const dt = new Date(y, m - 1, d);
+      return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+    })();
+    if (!real) { toast("Enter a real date as DD/MM/YYYY", false); return; }
+    openDay(date);
+  });
+
   // expense day list -> open a day; back to the list
   $("dayList").addEventListener("click", (e) => {
     const item = e.target.closest(".day-item"); if (!item) return;
     openDay(item.dataset.day);
   });
   $("dayBack").addEventListener("click", () => { switchView("add"); setAddMode("expense"); });
+
+  // delete the whole day (not just one category entry)
+  $("dayDelete").addEventListener("click", () => {
+    if (!currentDay) return;
+    const n = dayCount(currentDay);
+    const msg = n
+      ? `Delete the whole ${longDate(currentDay)} entry and its ${n} expense${n !== 1 ? "s" : ""}? This cannot be undone.`
+      : `Delete the empty ${longDate(currentDay)} entry?`;
+    if (!confirm(msg)) return;
+    EvalueStore.deleteDay(currentDay);
+    toast("Day deleted ✓");
+    switchView("add"); setAddMode("expense");
+  });
 
   // delete an expense from the open day
   $("dayEntries").addEventListener("click", (e) => {
@@ -612,6 +752,34 @@ function wire() {
     renderProjects();
   });
   $("projBack").addEventListener("click", () => { switchView("add"); setAddMode("earned"); });
+  // inline-edit the project name: tap the title (or ✏️) and type. Enter or tapping
+  // away saves; Esc cancels. Nothing changes unless you actually edit it.
+  let _origTitle = "";
+  $("projRename").addEventListener("click", () => {
+    $("projTitle").focus();
+    document.getSelection().selectAllChildren($("projTitle"));
+  });
+  $("projTitle").addEventListener("focus", () => { _origTitle = $("projTitle").textContent; });
+  $("projTitle").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("projTitle").blur(); }
+    else if (e.key === "Escape") { e.preventDefault(); $("projTitle").textContent = _origTitle; $("projTitle").blur(); }
+  });
+  $("projTitle").addEventListener("paste", (e) => {
+    e.preventDefault();
+    const text = (e.clipboardData || window.clipboardData).getData("text");
+    document.execCommand("insertText", false, text.replace(/\s+/g, " ").trim());
+  });
+  $("projTitle").addEventListener("blur", () => {
+    const name = $("projTitle").textContent.trim();
+    if (!currentProjectId || name === _origTitle.trim()) { $("projTitle").textContent = _origTitle; return; }
+    if (!name) { $("projTitle").textContent = _origTitle; toast("Name can't be empty.", false); return; }
+    try {
+      const updated = EvalueStore.renameProject(currentProjectId, name);
+      $("projTitle").textContent = updated.name;
+      renderLogGrid(updated); renderEarnings();
+      toast("Name updated ✓");
+    } catch (err) { toast(err.message, false); $("projTitle").textContent = _origTitle; }
+  });
   $("projDelete").addEventListener("click", () => {
     const pr = EvalueStore.getProject(currentProjectId); if (!pr) return;
     if (!confirm(`Delete project “${pr.name}” and all its rows? This cannot be undone.`)) return;

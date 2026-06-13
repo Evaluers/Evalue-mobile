@@ -255,12 +255,12 @@ table(
     ["Destination", "Contents"],
     [
         ["Dashboard", "KPIs (incl. Net saved), the Freelance-earnings card, the Budget & pools card, the charts."],
-        ["Add -> Earned", "The project folder list (default). Create / open projects; sort & filter."],
-        ["Add -> Expense", "A day list (today on top). Open a day to add/see that day's spends."],
+        ["Add -> Earned", "The project folder list (default). Create / open / rename projects; sort & filter."],
+        ["Add -> Expense", "A day list (today on top) + '+ New' for any date. Open a day to add/see its spends."],
         ["Add -> Budget", "This month's auto-computed budget box + a manual override form."],
         ["Data", "Export (JSON & spreadsheet), Import, Emergency settings, Lock now, Reset / Wipe."],
-        ["Project detail", "Template 1 work log + Template 2 allocation grids."],
-        ["Day detail", "Add-expense form + that day's entries."],
+        ["Project detail", "Editable title + Template 1 work log + Template 2 allocation grids."],
+        ["Day detail", "Add-expense form + that day's entries + delete-the-whole-day button."],
     ],
 )
 
@@ -304,16 +304,34 @@ p("The app makes **zero external network calls**, so nothing ever leaves the pho
 pagebreak()
 h(1, "6. The freelancing / earnings module (projects, Templates 1 & 2)")
 h(2, "6.1 Projects")
-p("Each engagement is a **project folder**. The list shows each project's after-bonus total "
-  "coloured by payment status, with a tag:")
+p("Each engagement is a **project folder**. **Tap the project name in its header to rename it "
+  "inline** — it becomes editable in place (Enter or tapping away saves, Esc cancels); the "
+  "rename also keeps each work-log row's Project label in sync. Nothing changes unless you "
+  "actually edit it.")
+p("Every card in the list summarises the project's payment situation at a glance:")
+bullets([
+    "**Left line — task counts:** **N received** (green) · **N processing** (yellow) · "
+    "**N pending** (red) · **since <date>**, where the date is the EARLIEST task date in the "
+    "log (falling back to the project's creation date if no task has a date yet).",
+    "**Right amount:** once **any** task is Received it shows the **received total** (My Share + "
+    "Bonus of the received tasks) in green; if nothing is received yet it shows the "
+    "**outstanding total**, coloured by what is owed.",
+    "**Right tag:** the **latest received date - Received** (green) when money is in; otherwise "
+    "the outstanding status.",
+])
 table(
-    ["Status (rolled up from its tasks)", "Colour", "Tag"],
+    ["Project state", "Right amount", "Colour", "Tag"],
     [
-        ["Pending (any task still pending)", "Red", "- Pending"],
-        ["Under Processing (none pending, some processing)", "Yellow", "- Processing"],
-        ["Received (all tasks received)", "Green", "- Received"],
+        ["Any task Received", "Received total only", "Green", "<latest received date> - Received"],
+        ["All Pending", "Outstanding total", "Red", "- Pending"],
+        ["All Under Processing", "Outstanding total", "Yellow", "- Processing"],
+        ["Mix of Processing + Pending", "Outstanding total", "Orange", "- Processing + Pending"],
+        ["No tasks at all", "Rs.0", "Muted", "- no tasks"],
     ],
 )
+p("The 'latest received date' is the MAX over the received tasks only, and the received total "
+  "ignores still-pending / processing tasks — so a part-paid project shows what has actually "
+  "landed, while a not-yet-paid project shows what it is worth.")
 p("**Sort** by Date, Duration, Amount or Month (asc/desc). **Filter** by status with a "
   "separate dropdown. Sorting by **Month** adds a 'Received by month' summary of what landed "
   "each month.")
@@ -385,12 +403,30 @@ table(
         ["Charts", "Spending over time, Cumulative, Category split, Net position by month, Budget vs actual, Spend by month & category"],
     ],
 )
+h(2, "8.1 Date range & monthly snapshots")
+p("A selector (top-right) scopes the dashboard: **All time**, **Last 3 months**, **This month**, "
+  "or **Monthly**. Choosing **Monthly** reveals a second dropdown listing every **completed** "
+  "month that has data, newest first — the current month is excluded (it is already the live "
+  "view). The moment the device clock rolls into a new month, the month that just ended appears "
+  "in that list.")
+p("Picking a month turns the whole dashboard into an **end-of-month snapshot** — what everything "
+  "looked like at 11:59pm on that month's last day, just before the month-end sweep. Per-day "
+  "charts, the KPIs, the earnings card and the budget pools show that month only; the running "
+  "totals (Invested, Emergency, Received) are computed **as of the end of that month** — later "
+  "expenses and payments received in a later month are excluded; and the trend charts show "
+  "history **through** that month. Leaving Monthly mode restores the live view.")
 
 # ===========================================================================
 h(1, "9. Expenses — the day list, notes & a day's detail")
 p("The Expense tab is a **day list** — one card per day, **today always on top**, each showing "
-  "that day's total and entry count. Tap a day for its detail: an add-expense form (category, "
-  "amount and a **note** for what it was for) plus that day's entries with delete.")
+  "that day's total and entry count. **'+ New'** creates an expense for **any date**: it asks "
+  "for the date (pre-filled with today, but editable to any past or future day, validated as a "
+  "real DD/MM/YYYY) and opens that day. Tap an existing day for its detail: an add-expense form "
+  "(category, amount and a **note** for what it was for) plus that day's entries, each "
+  "deletable. A **delete (trash) button in the day's header removes the whole day** — useful "
+  "when you have cleared all of a day's entries but the empty day still lingers in the list. "
+  "(Today's row always stays, so deleting it just clears its entries; any other day disappears "
+  "completely.)")
 
 # ===========================================================================
 h(1, "10. The Budget tab — auto budget + manual override")
@@ -439,7 +475,7 @@ p("A **summation sign (Sigma)** standing in for the 'E' of Evalue, with **two ve
 pagebreak()
 h(1, "15. Offline / PWA mechanics")
 bullets([
-    "A **service worker** (`sw.js`, cache `evalue-v15`) pre-caches the whole app shell on first "
+    "A **service worker** (`sw.js`, cache `evalue-v24`) pre-caches the whole app shell on first "
     "load and serves it cache-first — fully offline thereafter.",
     "Everything is **bundled locally** — Chart.js (`js/vendor/`), the Inter font (`fonts/`), all "
     "CSS/JS — so the app makes **zero external network calls**.",
@@ -471,7 +507,11 @@ table(
         ["USD x Conv -> INR -> Partner 45% / My Share 55%", "Pass"],
         ["Mark Received -> Received Date auto = today -> caps fill", "Pass"],
         ["Status colours/tags, Sort + Status filter, Received-by-month", "Pass"],
+        ["Project card: received vs outstanding total + count colours + latest received date", "Pass"],
+        ["Inline rename a project (tap the title)", "Pass"],
         ["Day list (today on top) + day detail add/delete + notes", "Pass"],
+        ["New expense for any date ('+ New'); delete a whole day", "Pass"],
+        ["Monthly snapshot: completed-month picker; figures computed as of month-end", "Pass"],
         ["Budget tab auto box + manual override; Net saved = available - spent", "Pass"],
         ["Project export -> valid 2-tabs-per-month .xls", "Pass"],
         ["Setup -> data encrypted at rest (iv:ciphertext, no plaintext)", "Pass"],
@@ -542,7 +582,10 @@ bullets([
     "Freelance projects, Templates 1 & 2, the USD->INR->45/55 chain, status tracking.",
     "The earnings-driven money engine (received-date timing, 33/22/45, buffer auto-cover, "
     "emergency waterfall, leftover sweep, manual override, net position) — pure & unit-tested.",
-    "Day-based expenses with notes; the Budget tab; live emergency balance.",
+    "Day-based expenses with notes (create for any date, delete a whole day); the Budget tab; "
+    "live emergency balance.",
+    "Project cards showing received vs outstanding totals with status-coloured counts; "
+    "inline project rename; **monthly end-of-month dashboard snapshots**.",
     "Sort + status filter + received-by-month; spreadsheet export; JSON Import/Export.",
     "**Master-password lock + AES-GCM encryption at rest, with a setup backup reminder.**",
     "Bespoke logo; fully offline PWA.",
@@ -580,7 +623,7 @@ code(
 ├── README.md  ·  .gitignore
 ├── evalue_mobile/            ← the offline, encrypted app (PWA)
 │   ├── index.html
-│   ├── manifest.webmanifest  ·  sw.js  (cache evalue-v15)
+│   ├── manifest.webmanifest  ·  sw.js  (cache evalue-v24)
 │   ├── css/{fonts.css, style.css}
 │   ├── fonts/inter.woff2                 (~48 KB, bundled)
 │   ├── js/
@@ -611,6 +654,7 @@ table(
         ["--accent / purple", "#6ea8ff / #b07cff", "Primary blue / logo gradient end, Extra"],
         ["Food / Travel / Extra", "#f6b73c / #4aa8ff / #b07cff", "Category colours"],
         ["--good / --bad / --food(warn)", "#34d399 / #fb7185 / #f6b73c", "Received & positive / Pending & overspend / Processing"],
+        ["--orange", "#fb923c", "A project's outstanding total when it mixes Processing + Pending"],
     ],
 )
 
@@ -638,8 +682,9 @@ h(2, "D.3 Store data functions (js/store.js)")
 table(
     ["Function", "Action"],
     [
-        ["addExpense / deleteExpense", "Add {amount, note} / remove"],
-        ["createProject / addLogRow / updateLogCell / deleteLogRow", "Projects + Template 1 (auto 45/55, USD x conv, received-date auto)"],
+        ["addExpense / deleteExpense / deleteDay", "Add {amount, note} / remove one entry / remove a whole day"],
+        ["createProject / renameProject / deleteProject", "New folder / rename (syncs per-row label) / delete"],
+        ["addLogRow / updateLogCell / deleteLogRow", "Template 1 rows (auto 45/55, USD x conv, received-date auto)"],
         ["updateAllocationCell / recomputeAllocation", "Template 2 overrides"],
         ["setAllotment / setSetting", "Manual budget / emergency cap & opening balance"],
         ["exportJSON / importJSON / resetToSeed / wipe", "Backup / restore / clear"],

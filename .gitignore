@@ -12,3 +12,6 @@ venv/
 
 # Ignore logs
 *.log
+
+# Ignore Playwright / browser-automation test output (local only)
+.playwright-mcp/
