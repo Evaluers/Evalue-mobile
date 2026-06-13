@@ -4,7 +4,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "evalue-v2";
+const CACHE_VERSION = "evalue-v12";
 const ASSETS = [
   ".",
   "index.html",
@@ -14,6 +14,8 @@ const ASSETS = [
   "fonts/inter.woff2",
   "js/vendor/chart.umd.min.js",
   "js/seed.js",
+  "js/finance.js",
+  "js/xlsx.js",
   "js/store.js",
   "js/app.js",
   "icons/icon-192.png",

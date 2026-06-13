@@ -84,6 +84,11 @@ input, select.inp, textarea {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   padding: 12px; border-radius: 10px; font-size: 15px; font-family: inherit; width: 100%;
 }
+/* GLOBAL: remove the native number up/down spinner everywhere so it never
+   renders as a white control standing out against the dark UI. */
+input[type=number]::-webkit-outer-spin-button,
+input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
+input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 textarea { min-height: 120px; resize: vertical; font-size: 12.5px; }
 .btn {
   background: linear-gradient(135deg, var(--accent), #5b7cff); color: #07101f;
@@ -149,3 +154,108 @@ textarea { min-height: 120px; resize: vertical; font-size: 12.5px; }
   background: rgba(110, 168, 255, .1); border: 1px solid rgba(110, 168, 255, .3); color: var(--text);
 }
 .install-hint b { color: var(--accent); }
+
+/* ---------- earnings: dashboard summary ---------- */
+.earn-card { border-color: rgba(52,211,153,.35); }
+.mini-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mini-kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; }
+.mini-kpi .label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+.mini-kpi .value { font-size: 18px; font-weight: 750; margin-top: 4px; }
+.mini-kpi .sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+
+/* ---------- add-tab toggle ---------- */
+.add-toggle { margin-bottom: 12px; }
+#add-earned-panel .card .hint { margin-bottom: 12px; }
+.row-between { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.btn.slim { width: auto; padding: 9px 14px; font-size: 13px; flex: none; }
+
+/* ---------- project list ---------- */
+.proj-item {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 13px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel-2); margin-top: 10px; cursor: pointer;
+}
+.proj-item:active { filter: brightness(1.1); }
+.proj-item .pname { font-weight: 700; font-size: 15px; }
+.proj-item .pmeta { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+.proj-item .pval { text-align: right; }
+.proj-item .pval .big { font-weight: 750; font-size: 15px; }
+.proj-item .pval .ptag { font-size: 11px; font-weight: 700; margin-top: 2px; }
+.proj-item .chev { color: var(--muted); font-size: 20px; margin-left: 8px; }
+.empty-proj { color: var(--muted); font-size: 13px; padding: 18px 4px; text-align: center; }
+
+/* project sort bar */
+.sort-bar { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }
+.sort-bar .muted { font-size: 12px; }
+.sort-bar select.inp { width: auto; flex: 0 0 auto; padding: 8px 10px; font-size: 13px; }
+.sort-bar .btn.slim { padding: 8px 12px; white-space: nowrap; }
+
+/* mini-kpi status colour */
+.mini-kpi .value.warn { color: var(--food); }
+
+/* expense day cards + budget box */
+.day-item .pval .big { color: var(--text); font-weight: 750; font-size: 15px; }
+.today-chip { font-size: 10px; font-weight: 700; color: var(--accent); background: rgba(110,168,255,.16); padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
+.budget-total { font-size: 22px; font-weight: 800; margin: 2px 0 12px; }
+.budget-total .muted { font-size: 12px; font-weight: 500; }
+/* 3-up segmented toggle keeps even widths */
+.seg.three button { font-size: 13px; padding: 11px 6px; }
+
+/* received-by-month summary (shown when sorting projects by Month) */
+.month-summary { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.ms-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 8px; }
+.ms-row { display: flex; justify-content: space-between; font-size: 13.5px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ms-row:last-child { border-bottom: 0; }
+.ms-row .pos { font-weight: 700; }
+
+/* ---------- project detail header ---------- */
+.proj-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.back-btn { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 13px; font-size: 13px; }
+.proj-title { font-size: 18px; font-weight: 750; flex: 1; }
+.icon-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 14px; }
+.icon-btn.danger { color: var(--bad); border-color: rgba(251,113,133,.4); }
+
+/* ---------- spreadsheet-style grids ---------- */
+.grid-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 12px; }
+table.grid { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12.5px; }
+table.grid th, table.grid td { border: 1px solid var(--line); padding: 0; }
+table.grid th {
+  background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 10.5px;
+  text-transform: uppercase; letter-spacing: .3px; padding: 8px 8px; white-space: nowrap; text-align: left;
+  position: sticky; top: 0; z-index: 1;
+}
+table.grid td input, table.grid td select {
+  background: transparent; border: 0; border-radius: 0; color: var(--text);
+  padding: 9px 8px; font-size: 12.5px; width: 100%; min-width: 86px; font-family: inherit;
+  text-align: center;
+}
+table.grid td input:focus, table.grid td select:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--panel-2); }
+table.grid td.num input { min-width: 78px; }
+table.grid td.wide input { min-width: 120px; }
+/* (number-spinner removal is handled globally near the top) */
+table.grid td.auto { background: rgba(110,168,255,.06); }      /* auto-filled cell */
+table.grid td.ov { background: rgba(246,183,60,.12); }          /* manually overridden cell */
+table.grid td.rowtools { text-align: center; }
+table.grid td.rowtools button { background: none; border: 0; color: var(--muted); font-size: 14px; padding: 8px 9px; }
+table.grid td.rowtools button.del { color: var(--bad); }
+.grid-empty { color: var(--muted); font-size: 12.5px; padding: 14px; }
+
+/* status select colour hints */
+select.st-Received { color: var(--good); }
+select.st-Pending { color: var(--food); }
+select[class*="st-Under"] { color: var(--travel); }
+
+/* ---------- budget & pools ---------- */
+.pools-card { border-color: rgba(110,168,255,.35); }
+.pool-row { margin-bottom: 12px; }
+.pool-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.pool-amt { font-size: 13px; font-weight: 650; }
+.pool-amt .muted, .muted { color: var(--muted); font-weight: 400; }
+.pbar { height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line); }
+.pfill { height: 100%; border-radius: 999px; transition: width .3s; }
+.pool-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.pool-note { font-size: 11.5px; color: var(--text); background: rgba(246,183,60,.1); border: 1px solid rgba(246,183,60,.3); border-radius: 10px; padding: 9px 11px; margin-bottom: 12px; }
+.pool-note b { color: var(--food); }
+
+/* expense note in the recent list */
+.enote { color: var(--muted); font-size: 11.5px; margin-top: 3px; display: block; }

@@ -5,36 +5,60 @@
  * so the app is fully functional offline.
  *
  *   localStorage["evalue_data"] -> {
- *       data_by_date:     { "DD/MM/YYYY": { Food:[...], Travel:[...], Extra:[...] } },
- *       monthly_allotment:{ "MM/YYYY":   { Food, Travel, Extra } },
- *       saved_section:    { "MM/YYYY": number }
+ *       data_by_date,      // expenses  (same schema as desktop Evalue.json)
+ *       monthly_allotment, // budgets
+ *       saved_section,     // committed monthly savings
+ *       earnings: {        // freelancing module
+ *         projects: [ {
+ *           id, name, created,
+ *           log:        [ Template-1 work-log rows ],
+ *           allocation: [ Template-2 allocation rows (auto + manual) ]
+ *         } ],
+ *         nextId
+ *       }
  *   }
  *
- * This is the EXACT same shape as the desktop Evalue.json, so Export/Import is a
- * 1:1 swap with the PC app — copy the file across and they stay compatible.
+ * The data_by_date / allotment / saved_section parts stay 1:1 with the desktop
+ * Evalue.json. The earnings part is new and phone-side.
  */
 "use strict";
 
 const EvalueStore = (function () {
   const KEY = "evalue_data";
   const CATS = ["Food", "Travel", "Extra"];
+  const STATUSES = ["Received", "Pending", "Under Processing"];
+  const TAX_RATE = 0.30, PERSONAL_RATE = 0.20, INVEST_RATE = 0.50;
 
-  let _data = null; // in-memory mirror of localStorage
+  let _data = null;
 
-  // ---- bootstrap: load from localStorage, else seed from the bundled snapshot ----
+  // ------------------------------------------------------------------ dates
+  function today() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`; // DD/MM/YYYY
+  }
+  function monthOf(dmy) {
+    // "DD/MM/YYYY" -> "MM/YYYY"
+    const m = /^\d{2}\/(\d{2})\/(\d{4})$/.exec(dmy || "");
+    return m ? `${m[1]}/${m[2]}` : "";
+  }
+  function num(v) {
+    const n = parseFloat(v);
+    return isFinite(n) ? n : 0;
+  }
+  function round2(n) {
+    return Math.round((num(n) + Number.EPSILON) * 100) / 100;
+  }
+
+  // -------------------------------------------------------------- bootstrap
   function init() {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      try {
-        _data = _normalise(JSON.parse(raw));
-        return _data;
-      } catch (e) {
-        console.warn("Corrupt local data — reseeding.", e);
-      }
+      try { _data = _normalise(JSON.parse(raw)); return _data; }
+      catch (e) { console.warn("Corrupt local data — reseeding.", e); }
     }
-    // first run (or corruption): seed with the bundled snapshot if present
     const seed = (typeof EVALUE_SEED !== "undefined") ? EVALUE_SEED : null;
-    _data = _normalise(seed || { data_by_date: {}, monthly_allotment: {}, saved_section: {} });
+    _data = _normalise(seed || {});
     _persist();
     return _data;
   }
@@ -44,25 +68,49 @@ const EvalueStore = (function () {
     d.data_by_date = d.data_by_date || {};
     d.monthly_allotment = d.monthly_allotment || {};
     d.saved_section = d.saved_section || {};
-    // make sure every day has all three category arrays
+    // expenses are now {amount, note}; migrate any legacy bare numbers
     for (const date of Object.keys(d.data_by_date)) {
       const day = d.data_by_date[date] || {};
-      for (const c of CATS) if (!Array.isArray(day[c])) day[c] = [];
+      for (const c of CATS) {
+        if (!Array.isArray(day[c])) day[c] = [];
+        day[c] = day[c].map((e) => (e && typeof e === "object")
+          ? { amount: num(e.amount), note: e.note || "" }
+          : { amount: num(e), note: "" });
+      }
       d.data_by_date[date] = day;
+    }
+    // settings (emergency-fund cap etc.)
+    d.settings = d.settings || {};
+    if (typeof d.settings.emergencyCap !== "number") d.settings.emergencyCap = 50000;
+    if (typeof d.settings.emergencyStart !== "number") d.settings.emergencyStart = 0;
+    // earnings module
+    d.earnings = d.earnings || {};
+    if (!Array.isArray(d.earnings.projects)) d.earnings.projects = [];
+    if (typeof d.earnings.nextId !== "number") {
+      d.earnings.nextId = d.earnings.projects.reduce((m, p) => Math.max(m, p.id || 0), 0) + 1;
+    }
+    for (const pr of d.earnings.projects) {
+      if (!Array.isArray(pr.log)) pr.log = [];
+      if (!Array.isArray(pr.allocation)) pr.allocation = [];
+      pr.log.forEach(_normaliseLogRow);
     }
     return d;
   }
 
-  function _persist() {
-    localStorage.setItem(KEY, JSON.stringify(_data));
+  function _normaliseLogRow(r) {
+    const keys = ["month","date","project","taskId","taskNo","rate","hours","usd","conv",
+                  "inr","partner","myShare","bonus","receivedDate","status"];
+    for (const k of keys) if (!(k in r)) r[k] = (k === "status") ? "Pending" : "";
+    if (typeof r.myShareManual !== "boolean") r.myShareManual = false;
+    if (typeof r.partnerManual !== "boolean") r.partnerManual = false;
+    if (typeof r.inrManual !== "boolean") r.inrManual = false;
+    return r;
   }
 
-  function getData() {
-    if (!_data) init();
-    return _data;
-  }
+  function _persist() { localStorage.setItem(KEY, JSON.stringify(_data)); }
+  function getData() { if (!_data) init(); return _data; }
 
-  // ---- validation helpers ----
+  // ----------------------------------------------------------- expense side
   function _validDate(s) {
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(s || "")) return false;
     const [d, m, y] = s.split("/").map(Number);
@@ -71,15 +119,14 @@ const EvalueStore = (function () {
     return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
   }
 
-  // ---- writes (mirror the desktop CLI's behaviour) ----
-  function addExpense(date, category, amount) {
+  function addExpense(date, category, amount, note) {
     if (!_validDate(date)) throw new Error("Date must be DD/MM/YYYY and a real date.");
     if (!CATS.includes(category)) throw new Error("Category must be Food, Travel or Extra.");
     amount = Number(amount);
     if (!(amount > 0)) throw new Error("Amount must be greater than zero.");
     const day = _data.data_by_date[date] || { Food: [], Travel: [], Extra: [] };
     for (const c of CATS) if (!Array.isArray(day[c])) day[c] = [];
-    day[category].push(amount);
+    day[category].push({ amount, note: (note || "").trim() });
     _data.data_by_date[date] = day;
     _persist();
     return _data;
@@ -113,49 +160,225 @@ const EvalueStore = (function () {
     return _data;
   }
 
-  // ---- export / import (1:1 with desktop Evalue.json) ----
-  function exportJSON() {
-    return JSON.stringify(getData(), null, 2);
+  // ---- settings (emergency-fund cap & opening balance) ----
+  function getSettings() { return getData().settings; }
+  function setSetting(key, value) { _data.settings[key] = num(value); _persist(); return _data.settings; }
+
+  // ====================================================== EARNINGS / PROJECTS
+  function listProjects() { return getData().earnings.projects; }
+  function getProject(id) { return getData().earnings.projects.find((p) => p.id === id) || null; }
+
+  function createProject(name) {
+    name = (name || "").trim();
+    if (!name) throw new Error("Give the project a name.");
+    const e = _data.earnings;
+    if (e.projects.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+      throw new Error("A project with that name already exists.");
+    const pr = { id: e.nextId++, name, created: today(), log: [], allocation: [] };
+    e.projects.push(pr);
+    _persist();
+    return pr;
   }
 
-  // replace = overwrite everything (use when loading the PC's file).
+  function renameProject(id, name) {
+    const pr = getProject(id);
+    if (!pr) throw new Error("Project not found.");
+    name = (name || "").trim();
+    if (!name) throw new Error("Name cannot be empty.");
+    pr.name = name;
+    _persist();
+    return pr;
+  }
+
+  function deleteProject(id) {
+    _data.earnings.projects = _data.earnings.projects.filter((p) => p.id !== id);
+    _persist();
+    return _data;
+  }
+
+  // -------- Template 1: work log --------
+  function addLogRow(id) {
+    const pr = getProject(id);
+    if (!pr) throw new Error("Project not found.");
+    const t = today();
+    const row = _normaliseLogRow({
+      month: monthOf(t), date: t, project: pr.name, status: "Pending",
+    });
+    pr.log.push(row);
+    _recompute(pr);
+    _persist();
+    return pr;
+  }
+
+  function updateLogCell(id, rowIndex, field, value) {
+    const pr = getProject(id);
+    if (!pr) throw new Error("Project not found.");
+    const row = pr.log[rowIndex];
+    if (!row) throw new Error("Row not found.");
+
+    row[field] = value;
+
+    if (field === "date") row.month = monthOf(value) || row.month;
+    if (field === "inr") row.inrManual = String(value).trim() !== "";
+    if (field === "partner") row.partnerManual = String(value).trim() !== "";
+    if (field === "myShare") row.myShareManual = String(value).trim() !== "";
+
+    // 1) INR Received = USD earned × Conversion Rate (unless INR typed manually)
+    if ((field === "usd" || field === "conv") && !row.inrManual) {
+      row.inr = round2(num(row.usd) * num(row.conv));
+    }
+    // 2) Partner Share = 45% of INR (unless typed)
+    if (!row.partnerManual && (field === "usd" || field === "conv" || field === "inr")) {
+      row.partner = round2(num(row.inr) * 0.45);
+    }
+    // 3) My Share = INR − Partner  (= 55% by default, unless typed)
+    if (!row.myShareManual && (field === "usd" || field === "conv" || field === "inr" || field === "partner")) {
+      row.myShare = round2(num(row.inr) - num(row.partner));
+    }
+    // when a payment is marked Received, default its Received Date to today (editable);
+    // the Received Date's month decides which budget pool it funds.
+    if (field === "status" && value === "Received" && !row.receivedDate) {
+      row.receivedDate = today();
+    }
+    // (Rate/hr and Hours are informational only — never used in any calculation)
+    _recompute(pr);
+    _persist();
+    return pr;
+  }
+
+  function deleteLogRow(id, rowIndex) {
+    const pr = getProject(id);
+    if (!pr) throw new Error("Project not found.");
+    pr.log.splice(rowIndex, 1);
+    _recompute(pr);
+    _persist();
+    return pr;
+  }
+
+  // -------- Template 2: allocation (auto-filled, manually overridable) --------
+  const ALLOC_FIELDS = ["myShare", "afterBonus", "tax", "personal", "invest"];
+
+  function _recompute(pr) {
+    // aggregate the work log per date
+    const byDate = {};
+    for (const r of pr.log) {
+      const d = r.date;
+      if (!_validDate(d)) continue;
+      byDate[d] = byDate[d] || { myShare: 0, bonus: 0 };
+      byDate[d].myShare += num(r.myShare);
+      byDate[d].bonus += num(r.bonus);
+    }
+    // index existing allocation rows so manual overrides survive
+    const prev = {};
+    for (const a of pr.allocation) prev[a.date] = a;
+
+    const dates = Object.keys(byDate).sort((a, b) => {
+      const pa = a.split("/").map(Number), pb = b.split("/").map(Number);
+      return new Date(pa[2], pa[1] - 1, pa[0]) - new Date(pb[2], pb[1] - 1, pb[0]);
+    });
+
+    const out = [];
+    for (const d of dates) {
+      const agg = byDate[d];
+      const after = agg.myShare + agg.bonus;
+      const auto = {
+        date: d,
+        myShare: round2(agg.myShare),
+        afterBonus: round2(after),
+        tax: round2(after * TAX_RATE),
+        personal: round2(after * PERSONAL_RATE),
+        invest: round2(after * INVEST_RATE),
+      };
+      const old = prev[d];
+      const ov = (old && old.ov) ? old.ov : {};
+      for (const f of ALLOC_FIELDS) if (ov[f]) auto[f] = old[f]; // keep manual cells
+      auto.ov = ov;
+      out.push(auto);
+    }
+    // preserve any purely-manual allocation rows whose date isn't in the log
+    for (const a of pr.allocation) {
+      if (!byDate[a.date] && a.ov && Object.keys(a.ov).length) out.push(a);
+    }
+    pr.allocation = out;
+  }
+
+  function updateAllocationCell(id, rowIndex, field, value) {
+    const pr = getProject(id);
+    if (!pr) throw new Error("Project not found.");
+    const row = pr.allocation[rowIndex];
+    if (!row) throw new Error("Row not found.");
+    if (field === "date") { row.date = value; }
+    else { row[field] = round2(value); row.ov = row.ov || {}; row.ov[field] = true; }
+    _persist();
+    return pr;
+  }
+
+  function resetAllocationRow(id, rowIndex) {
+    const pr = getProject(id);
+    if (!pr) return pr;
+    const row = pr.allocation[rowIndex];
+    if (row) row.ov = {};
+    _recompute(pr);
+    _persist();
+    return pr;
+  }
+
+  function recomputeAllocation(id) {
+    const pr = getProject(id);
+    if (!pr) return pr;
+    for (const a of pr.allocation) a.ov = {};
+    _recompute(pr);
+    _persist();
+    return pr;
+  }
+
+  // ----------------------------------------------------- export / import / reset
+  function exportJSON() { return JSON.stringify(getData(), null, 2); }
+
   function importJSON(text, { merge = false } = {}) {
     let incoming;
-    try {
-      incoming = _normalise(JSON.parse(text));
-    } catch (e) {
-      throw new Error("That doesn't look like valid Evalue JSON.");
-    }
+    try { incoming = _normalise(JSON.parse(text)); }
+    catch (e) { throw new Error("That doesn't look like valid Evalue JSON."); }
     if (!merge) {
       _data = incoming;
     } else {
-      // merge: incoming days/months win on conflict
       Object.assign(_data.data_by_date, incoming.data_by_date);
       Object.assign(_data.monthly_allotment, incoming.monthly_allotment);
       Object.assign(_data.saved_section, incoming.saved_section);
+      // merge projects by name (incoming wins)
+      const byName = {};
+      _data.earnings.projects.forEach((p) => (byName[p.name.toLowerCase()] = p));
+      for (const ip of incoming.earnings.projects) {
+        const k = ip.name.toLowerCase();
+        if (byName[k]) Object.assign(byName[k], ip, { id: byName[k].id });
+        else { ip.id = _data.earnings.nextId++; _data.earnings.projects.push(ip); }
+      }
     }
     _persist();
     return _data;
   }
 
   function resetToSeed() {
-    const seed = (typeof EVALUE_SEED !== "undefined") ? EVALUE_SEED : { data_by_date: {}, monthly_allotment: {}, saved_section: {} };
-    _data = _normalise(JSON.parse(JSON.stringify(seed)));
+    const seed = (typeof EVALUE_SEED !== "undefined")
+      ? JSON.parse(JSON.stringify(EVALUE_SEED)) : {};
+    _data = _normalise(seed);
     _persist();
     return _data;
   }
 
-  function wipe() {
-    localStorage.removeItem(KEY);
-    _data = _normalise({});
-    _persist();
-    return _data;
-  }
+  function wipe() { localStorage.removeItem(KEY); _data = _normalise({}); _persist(); return _data; }
 
   return {
-    CATS,
+    CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE,
+    today, monthOf, num, round2,
     init, getData,
     addExpense, deleteExpense, setAllotment, setSaved,
+    getSettings, setSetting,
+    // earnings
+    listProjects, getProject, createProject, renameProject, deleteProject,
+    addLogRow, updateLogCell, deleteLogRow,
+    updateAllocationCell, resetAllocationRow, recomputeAllocation,
+    // data
     exportJSON, importJSON, resetToSeed, wipe,
   };
 })();
