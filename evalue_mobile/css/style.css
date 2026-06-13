@@ -14,6 +14,7 @@
   --extra: #b07cff;
   --good: #34d399;
   --bad: #fb7185;
+  --orange: #fb923c;
   --accent: #6ea8ff;
   --shadow: 0 10px 30px rgba(0, 0, 0, .35);
   --safe-top: env(safe-area-inset-top, 0px);
@@ -46,10 +47,12 @@ body {
 }
 .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
 .brand small { color: var(--muted); font-size: 11px; }
+.range-wrap { display: flex; align-items: center; gap: 8px; }
 .range-sel {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
 }
+.range-sel[hidden] { display: none; }
 
 main { padding: 14px 14px 24px; max-width: 720px; margin: 0 auto; }
 .view { display: none; }
@@ -212,6 +215,9 @@ textarea { min-height: 120px; resize: vertical; font-size: 12.5px; }
 .proj-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .back-btn { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 13px; font-size: 13px; }
 .proj-title { font-size: 18px; font-weight: 750; flex: 1; }
+.proj-title[contenteditable] { outline: none; border-radius: 8px; padding: 3px 7px; margin: -3px -7px; cursor: text; }
+.proj-title[contenteditable]:hover { background: rgba(255, 255, 255, .04); }
+.proj-title[contenteditable]:focus { background: var(--panel-2); box-shadow: 0 0 0 2px var(--accent); }
 .icon-btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 14px; }
 .icon-btn.danger { color: var(--bad); border-color: rgba(251,113,133,.4); }
 

@@ -194,6 +194,13 @@ const EvalueStore = (function () {
     return _data;
   }
 
+  // remove an entire day (the date and all its category buckets) from the log
+  function deleteDay(date) {
+    delete _data.data_by_date[date];
+    _persist();
+    return _data;
+  }
+
   function setAllotment(month, food, travel, extra) {
     if (!/^\d{2}\/\d{4}$/.test(month || "")) throw new Error("Month must be MM/YYYY.");
     _data.monthly_allotment[month] = {
@@ -237,7 +244,9 @@ const EvalueStore = (function () {
     if (!pr) throw new Error("Project not found.");
     name = (name || "").trim();
     if (!name) throw new Error("Name cannot be empty.");
+    const old = pr.name;
     pr.name = name;
+    for (const r of pr.log) if (r.project === old) r.project = name; // keep the per-row label in sync
     _persist();
     return pr;
   }
@@ -426,7 +435,7 @@ const EvalueStore = (function () {
     // lock / encryption
     isInitialised, isUnlocked, createMaster, unlock, lock, factoryReset,
     getData,
-    addExpense, deleteExpense, setAllotment, setSaved,
+    addExpense, deleteExpense, deleteDay, setAllotment, setSaved,
     getSettings, setSetting,
     // earnings
     listProjects, getProject, createProject, renameProject, deleteProject,

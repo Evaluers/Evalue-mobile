@@ -4,7 +4,7 @@
  */
 "use strict";
 
-const CACHE_VERSION = "evalue-v15";
+const CACHE_VERSION = "evalue-v24";
 const ASSETS = [
   ".",
   "index.html",

@@ -53,11 +53,15 @@
         <small id="subhead">Finance tracker</small>
       </div>
     </div>
-    <select class="range-sel" id="rangeSel">
-      <option value="all">All time</option>
-      <option value="3">Last 3 months</option>
-      <option value="1">This month</option>
-    </select>
+    <div class="range-wrap">
+      <select class="range-sel" id="rangeSel">
+        <option value="all">All time</option>
+        <option value="3">Last 3 months</option>
+        <option value="1">This month</option>
+        <option value="monthly">Monthly</option>
+      </select>
+      <select class="range-sel" id="monthSel" hidden></select>
+    </div>
   </header>
 
   <main>
@@ -159,7 +163,8 @@
       <div id="add-expense-panel" hidden>
         <div class="card">
           <div class="row-between">
-            <div><h3>📅 Daily expenses</h3><p class="hint">Tap a day to add or review its spends — today is on top.</p></div>
+            <div><h3>📅 Daily expenses</h3><p class="hint">Tap a day to add or review its spends, or “+ New” to log one for any date.</p></div>
+            <button class="btn slim" id="newExpenseBtn">+ New</button>
           </div>
           <div id="dayList"></div>
         </div>
@@ -196,6 +201,7 @@
       <div class="proj-head">
         <button class="back-btn" id="dayBack">‹ Days</button>
         <div class="proj-title" id="dayTitle">Day</div>
+        <button class="icon-btn danger" id="dayDelete" title="Delete this day">🗑</button>
       </div>
       <div class="card">
         <h3>Add expense</h3>
@@ -228,7 +234,8 @@
     <section class="view" id="view-project">
       <div class="proj-head">
         <button class="back-btn" id="projBack">‹ Projects</button>
-        <div class="proj-title" id="projTitle">Project</div>
+        <div class="proj-title" id="projTitle" contenteditable="true" spellcheck="false">Project</div>
+        <button class="icon-btn" id="projRename" title="Edit name">✏️</button>
         <button class="icon-btn danger" id="projDelete" title="Delete project">🗑</button>
       </div>
 
