@@ -138,6 +138,15 @@ const EvalueStore = (function () {
       if (!Array.isArray(pr.allocation)) pr.allocation = [];
       pr.log.forEach(_normaliseLogRow);
     }
+    // per-month notes: { "MM/YYYY": { manual: "text", auto: [ {date, sig, text}, ... ] } }
+    d.month_notes = d.month_notes || {};
+    for (const mk of Object.keys(d.month_notes)) {
+      const e = d.month_notes[mk];
+      d.month_notes[mk] = {
+        manual: (e && typeof e.manual === "string") ? e.manual : (typeof e === "string" ? e : ""),
+        auto: (e && Array.isArray(e.auto)) ? e.auto : [],
+      };
+    }
     return d;
   }
 
@@ -217,6 +226,28 @@ const EvalueStore = (function () {
     _data.saved_section[month] = Number(value) || 0;
     _persist();
     return _data;
+  }
+
+  // ---- per-month notes (manual notes + an auto-log of budget rebalances) ----
+  function getMonthNotes(month) { const mn = getData().month_notes || {}; return mn[month] || { manual: "", auto: [] }; }
+  function setMonthNote(month, text) {
+    if (!/^\d{2}\/\d{4}$/.test(month || "")) throw new Error("Month must be MM/YYYY.");
+    const cur = _data.month_notes[month] || { manual: "", auto: [] };
+    cur.manual = String(text == null ? "" : text);
+    _data.month_notes[month] = cur;
+    _persist();
+    return cur;
+  }
+  // append an auto-log line, but only if the situation changed since the last entry (sig dedupe)
+  function addMonthAutoLog(month, sig, text) {
+    if (!/^\d{2}\/\d{4}$/.test(month || "")) return false;
+    const cur = _data.month_notes[month] || { manual: "", auto: [] };
+    const last = cur.auto[cur.auto.length - 1];
+    if (last && last.sig === String(sig)) return false;   // unchanged -> don't spam the log
+    cur.auto.push({ date: today(), sig: String(sig), text: String(text) });
+    _data.month_notes[month] = cur;
+    _persist();
+    return true;
   }
 
   // ---- settings (emergency-fund cap & opening balance) ----
@@ -406,6 +437,7 @@ const EvalueStore = (function () {
       Object.assign(_data.data_by_date, incoming.data_by_date);
       Object.assign(_data.monthly_allotment, incoming.monthly_allotment);
       Object.assign(_data.saved_section, incoming.saved_section);
+      Object.assign(_data.month_notes, incoming.month_notes);
       // merge projects by name (incoming wins)
       const byName = {};
       _data.earnings.projects.forEach((p) => (byName[p.name.toLowerCase()] = p));
@@ -436,6 +468,7 @@ const EvalueStore = (function () {
     isInitialised, isUnlocked, createMaster, unlock, lock, factoryReset,
     getData,
     addExpense, deleteExpense, deleteDay, setAllotment, setSaved,
+    getMonthNotes, setMonthNote, addMonthAutoLog,
     getSettings, setSetting,
     // earnings
     listProjects, getProject, createProject, renameProject, deleteProject,

@@ -121,13 +121,16 @@ def pagebreak():
 # ===========================================================================
 
 title("Evalue — Personal Finance Tracker")
-subtitle("Complete documentation · Offline, encrypted mobile app (freelancing, budgets & pools) · 2026-06-13")
+subtitle("Complete documentation · Offline, encrypted mobile app (freelancing, budgets & pools) · 2026-06-14")
 
 p("This document is the single, complete reference for the Evalue app. Evalue is a "
   "personal-finance app built around freelancing income: it records what you earn per project, "
   "splits each received payment into tax / investment / personal pots, derives a monthly "
-  "spending budget from the money you have actually **received**, auto-covers overspend from a "
-  "buffer, and grows an emergency fund — all offline on the phone, behind a **master-password "
+  "spending budget from the money you have actually **received**, and then protects that budget "
+  "with a multi-stage **overspend cascade** — a category over its cap is covered first from a "
+  "buffer, then from the other categories' unspent budget (pro-rata), then from an emergency "
+  "fund (which also lends a small per-category survival allowance), and anything still uncovered "
+  "is carried to next month as debt. It all runs offline on the phone, behind a **master-password "
   "lock with the data encrypted at rest**. This reference covers the data model, the security "
   "layer, the money engine rule-by-rule, the UI, how it was tested, and how to run and deploy "
   "it. Note: the earlier sample data was placeholder and has been removed; the app starts fresh "
@@ -142,10 +145,10 @@ numbers([
     "The app — structure & navigation",
     "Security — the password lock & encryption at rest",
     "The freelancing / earnings module (projects, Templates 1 & 2)",
-    "The money engine — every rule (the heart of Evalue)",
-    "The dashboard — KPIs, earnings, budget & pools, charts",
-    "Expenses — the day list, notes & a day's detail",
-    "The Budget tab — auto budget + manual override",
+    "The money engine — every rule (splits, the overspend cascade, carry-forward)",
+    "The dashboard — KPIs, earnings, budget & pools (with cascade visuals), charts",
+    "Expenses — the day list, sort & month filter, notes & a day's detail",
+    "The Budget tab — auto budget, manual override & month notes (manual + auto-log)",
     "Settings & the emergency fund",
     "Exporting project data to a spreadsheet",
     "Data, backup & sync (Import / Export)",
@@ -171,8 +174,9 @@ p("Evalue answers two questions for a freelancer: **how much have I actually mad
   "much can I safely spend?** You log freelance work in project folders; when a payment lands "
   "you mark it **Received**. Received money is split — **30% Tax, 50% Invest, 20% Personal** — "
   "and the Personal slice is split again into a **monthly spending budget, a buffer, and an "
-  "emergency-fund top-up**. Day-to-day spending then draws against that budget, with the buffer "
-  "quietly covering anything over a category's cap.")
+  "emergency-fund top-up**. Day-to-day spending draws against that budget; if a category goes "
+  "over, the **overspend cascade** covers it — buffer first, then the other categories' unspent "
+  "budget, then the emergency fund, with anything left carried to next month.")
 p("Everything runs on the phone, fully offline. The whole dataset is **encrypted at rest** and "
   "the app opens behind a **master password**. It is an installable Progressive Web App.")
 
@@ -200,7 +204,13 @@ code(
     }, ... ],
     "nextId": <int>
   },
-  "settings": { "emergencyCap": 50000, "emergencyStart": 0 }
+  "month_notes": {
+    "MM/YYYY": {
+      "manual": "<your own note for the month>",
+      "auto":   [ { "date": "DD/MM/YYYY", "sig": "<state hash>", "text": "<rebalance log>" }, ... ]
+    }, ...
+  },
+  "settings": { "emergencyCap": 50000, "emergencyStart": 0, "insurancePerCat": 500 }
 }""")
 table(
     ["Key (localStorage)", "Meaning"],
@@ -211,7 +221,8 @@ table(
         ["monthly_allotment", "Only holds MANUAL budget overrides; the normal budget is computed from earnings."],
         ["saved_section", "Legacy; no longer used."],
         ["earnings.projects[]", "Project folders, each with a work log (Template 1) + allocation (Template 2)."],
-        ["settings", "Emergency-fund cap (the 'min-max') and opening balance."],
+        ["month_notes", "Per month: your MANUAL note + an AUTO log of each budget rebalance (date + text)."],
+        ["settings", "Emergency-fund cap (the 'min-max'), opening balance, and the per-category survival allowance (insurancePerCat, default Rs.500)."],
     ],
 )
 
@@ -256,8 +267,8 @@ table(
     [
         ["Dashboard", "KPIs (incl. Net saved), the Freelance-earnings card, the Budget & pools card, the charts."],
         ["Add -> Earned", "The project folder list (default). Create / open / rename projects; sort & filter."],
-        ["Add -> Expense", "A day list (today on top) + '+ New' for any date. Open a day to add/see its spends."],
-        ["Add -> Budget", "This month's auto-computed budget box + a manual override form."],
+        ["Add -> Expense", "A day list (today on top) with Date/Amount sort + month filter, and '+ New' for any date."],
+        ["Add -> Budget", "This month's auto-computed budget box, a manual override form, and the Month-notes card (manual + auto-log)."],
         ["Data", "Export (JSON & spreadsheet), Import, Emergency settings, Lock now, Reset / Wipe."],
         ["Project detail", "Editable title + Template 1 work log + Template 2 allocation grids."],
         ["Day detail", "Add-expense form + that day's entries + delete-the-whole-day button."],
@@ -364,26 +375,51 @@ p("Only **Received** payments fund anything. A payment is allocated to the month
   "**Received Date** — work on 23 May approved on 2 June funds the **June** pool. There is no "
   "previous-month shift. If a payment is not received before a month ends, it falls into the "
   "later month it is actually received.")
-h(2, "7.3 Budget & buffer")
+h(2, "7.3 Budget pool & caps")
 bullets([
-    "**Budget pool (month M)** = 25% of the Personal received in M, split 33/22/45 — the caps.",
-    "**Buffer pool (month M)** = 25% of the Personal received in M; it AUTO-COVERS overspend "
-    "beyond a category's cap. If exhausted, the excess shows as uncovered.",
+    "**Budget pool (month M)** = 25% of the Personal received in M, split **Food 33 / Travel 22 "
+    "/ Extra 45** — these per-category amounts are the caps.",
+    "**Buffer pool (month M)** = 25% of the Personal received in M — a separate cushion that the "
+    "cascade (below) draws on first when any category goes over.",
 ])
-h(2, "7.4 Emergency fund (the waterfall)")
+h(2, "7.4 The overspend cascade")
+p("When a category is spent past its cap, the shortfall is covered IN THIS ORDER. Each step "
+  "only runs if the previous one couldn't cover it all:")
+numbers([
+    "**Buffer** draws down to absorb the overspend (across all over-cap categories together).",
+    "**Cross-category cover:** the OTHER categories' unspent budget chips in, each contributing "
+    "**pro-rata to its own leftover** (e.g. with leftovers Rs.4,000 and Rs.2,000, a Rs.4,000 "
+    "shortfall is split Rs.2,666.67 + Rs.1,333.33). On the dashboard the amount a category lends "
+    "out is shown in **green**.",
+    "**Emergency rescue:** if the buffer and the other categories were ALL exhausted and a "
+    "deficit still remains, the **emergency fund** is tapped to bring every category back to "
+    "zero — draining to Rs.0 if it must.",
+    "**Survival allowance:** in that same emergency-rescue case, on the LIVE current month only, "
+    "Evalue also reserves a **Rs.500 per category** survival allowance from emergency (a fixed "
+    "constant, one rescue per month) so you can still spend a little before month-end; any of it "
+    "left unspent flows back to emergency at month-end.",
+    "**Carry-forward debt:** anything STILL uncovered after emergency is split **evenly across "
+    "the three categories** and carried into next month as debt.",
+])
+p("**Clearing carried debt next month:** an incoming debt is paid first from the next month's "
+  "**budget** allocations, then its **buffer**, then its **emergency** fund — in that order. "
+  "Whatever still can't be cleared rolls forward again.")
+h(2, "7.5 Emergency fund (the waterfall)")
 bullets([
     "Each month the **50% of Personal** first tops the **Emergency fund** toward its **cap** "
     "(setting; default Rs.50,000).",
     "Whatever is over the cap **spills into Investment**; a drawn-down fund **refills to the "
     "cap first**.",
+    "Beyond filling, the fund is also **tapped by the cascade** (step 3-4 above) and to clear "
+    "**carried debt** — so it can fall as well as rise.",
     "The balance **carries forward**; an **opening balance** setting seeds prior savings.",
 ])
-h(2, "7.5 Leftovers, manual override & net position")
+h(2, "7.6 Leftovers, manual override & net position")
 bullets([
-    "For **completed** months, unspent budget + leftover buffer sweep **to Emergency first**, "
-    "then **to Investment**.",
+    "For **completed** months, unspent budget + leftover buffer (and any unspent survival "
+    "allowance) sweep **to Emergency first**, then **to Investment**.",
     "A **manual budget** for a month replaces that month's auto caps; buffer and emergency stay "
-    "auto.",
+    "auto (and carried debt for a manual month comes out of buffer/emergency, not the fixed caps).",
     "**Net saved** = available (budget + buffer) − spent over the period — the reverse of "
     "spending; it can go negative if you overspend beyond the buffer.",
 ])
@@ -399,7 +435,7 @@ table(
         ["KPI: Net saved", "Available (budget + buffer) − spent (reverse of spending)"],
         ["KPI: Invested", "The running Investment pot"],
         ["Freelance-earnings card", "Received / Pending / Processing / Received-this-month (by received date)"],
-        ["Budget & pools card", "Per-category caps vs spend (buffer covers); Buffer, Emergency, Investment, Tax"],
+        ["Budget & pools card", "Per-category caps vs spend with the overspend cascade (8.2); Buffer, Emergency, Investment, Tax, and a Carried-debt tile when debt rolls forward"],
         ["Charts", "Spending over time, Cumulative, Category split, Net position by month, Budget vs actual, Spend by month & category"],
     ],
 )
@@ -415,9 +451,30 @@ p("Picking a month turns the whole dashboard into an **end-of-month snapshot** �
   "totals (Invested, Emergency, Received) are computed **as of the end of that month** — later "
   "expenses and payments received in a later month are excluded; and the trend charts show "
   "history **through** that month. Leaving Monthly mode restores the live view.")
+h(2, "8.2 The overspend cascade on the Budget & pools card")
+p("Each category bar visualises where its money went, and the card narrates the cascade (7.4) "
+  "step by step. There are three display states:")
+bullets([
+    "**Normal:** the bar shows **own spending in the category's colour**, the amount **given "
+    "away to cover an overspend in green**, and the **leftover blank** for later. The right-hand "
+    "tally is **(spent + given) / cap**, and the line reads e.g. 'gave Rs.2,667 to cover "
+    "overspend - Extra · Rs.1,333 left'. An over-cap category reads 'over Rs.X — auto-covered · "
+    "Rs.0 left'.",
+    "**Emergency rescue (survival reset):** when emergency had to step in, every category resets "
+    "to its **Rs.0 / Rs.500 survival** allowance ('Rs.500 survival left · unspent returns to "
+    "emergency').",
+    "**Carried debt:** when even emergency is drained, each category shows its **even share of "
+    "the carried shortfall** in red (e.g. -Rs.7,000) with the **spent / cap** still shown "
+    "beneath, and 'carried to next month'.",
+])
+p("Below the bars an **info panel** ('Over budget — auto-rebalanced') lists each step that ran "
+  "— carried-debt cleared, buffer absorbed, categories chipped in (with who gave what), "
+  "emergency rescued, survival reserved, and anything still uncovered. When the **emergency "
+  "fund is actually tapped**, a one-time **popup** also explains the rescue. Every such event is "
+  "stamped into that month's **auto-log** (section 10).")
 
 # ===========================================================================
-h(1, "9. Expenses — the day list, notes & a day's detail")
+h(1, "9. Expenses — the day list, sort & filter, notes & a day's detail")
 p("The Expense tab is a **day list** — one card per day, **today always on top**, each showing "
   "that day's total and entry count. **'+ New'** creates an expense for **any date**: it asks "
   "for the date (pre-filled with today, but editable to any past or future day, validated as a "
@@ -427,12 +484,28 @@ p("The Expense tab is a **day list** — one card per day, **today always on top
   "when you have cleared all of a day's entries but the empty day still lingers in the list. "
   "(Today's row always stays, so deleting it just clears its entries; any other day disappears "
   "completely.)")
+p("**Sort & filter** (mirroring the Earned section's controls): **Sort** the day list by "
+  "**Date** or **Amount**, with a **descending / ascending** toggle; and **filter by month** "
+  "via a dropdown listing every month that has expenses (newest first) plus 'All months'. "
+  "Filtering to a past month hides today's row; 'All months' or the current month keep it "
+  "available to log against.")
 
 # ===========================================================================
-h(1, "10. The Budget tab — auto budget + manual override")
+h(1, "10. The Budget tab — auto budget, manual override & month notes")
 p("A box shows **this month's budget**, auto-computed from the Personal received this month "
   "(total + per-category caps with spend/over indicators), updating itself as payments arrive. "
   "Below it, a form **manually overrides** the caps for a month, with 'Back to auto'.")
+h(2, "10.1 Month notes (manual + auto-log)")
+p("A **Month notes** card holds two things for the current month, both saved with your data "
+  "(and included in the JSON backup under `month_notes`):")
+bullets([
+    "**Manual note** — a free-text box for anything you want to record about the month (e.g. "
+    "'laptop died, hence the Extra blowout'). Saved with the **Save note** button.",
+    "**Auto log** — a dated, read-only history that Evalue stamps automatically every time the "
+    "month's budget **rebalance state changes** (a breach, an emergency rescue, debt carried or "
+    "cleared). It is de-duplicated by a state signature, so re-opening the dashboard never "
+    "spams it; a genuinely new situation adds a new line. Newest entry first.",
+])
 
 # ===========================================================================
 h(1, "11. Settings & the emergency fund")
@@ -444,6 +517,9 @@ bullets([
     "**Opening balance** — what you had saved BEFORE Evalue (a one-time seed; default 0). The "
     "monthly inflow is computed live, not written back into this field.",
 ])
+p("A third limit, the **per-category survival allowance** (`insurancePerCat`, default "
+  "**Rs.500**) used by the emergency rescue (7.4), is a fixed constant in the engine; it lives "
+  "in `settings` but is not yet exposed as an editable field.")
 
 # ===========================================================================
 h(1, "12. Exporting project data to a spreadsheet")
@@ -475,7 +551,7 @@ p("A **summation sign (Sigma)** standing in for the 'E' of Evalue, with **two ve
 pagebreak()
 h(1, "15. Offline / PWA mechanics")
 bullets([
-    "A **service worker** (`sw.js`, cache `evalue-v24`) pre-caches the whole app shell on first "
+    "A **service worker** (`sw.js`, cache `evalue-v28`) pre-caches the whole app shell on first "
     "load and serves it cache-first — fully offline thereafter.",
     "Everything is **bundled locally** — Chart.js (`js/vendor/`), the Inter font (`fonts/`), all "
     "CSS/JS — so the app makes **zero external network calls**.",
@@ -496,7 +572,11 @@ table(
         ["Received-only: Pending / Processing fund nothing", "Pass"],
         ["Received-date timing (work May, received June -> June pool; later -> later month)", "Pass"],
         ["Cap fill + overflow to Investment; drawn-down refills first", "Pass"],
-        ["Buffer auto-covers overspend; leftovers -> Emergency then Investment", "Pass"],
+        ["Cascade: buffer absorbs; others cover within buffer -> no emergency, no survival", "Pass"],
+        ["Cascade: cross-category cover is pro-rata to each helper's leftover", "Pass"],
+        ["Cascade: emergency rescue zeroes the deficit + reserves Rs.500/category survival", "Pass"],
+        ["Cascade: emergency drained -> shortfall split evenly & carried; next month clears via budget->buffer->emergency", "Pass"],
+        ["Leftovers (incl. unspent survival) -> Emergency then Investment", "Pass"],
         ["Manual override replaces caps; buffer/emergency stay auto", "Pass"],
     ],
 )
@@ -510,7 +590,11 @@ table(
         ["Project card: received vs outstanding total + count colours + latest received date", "Pass"],
         ["Inline rename a project (tap the title)", "Pass"],
         ["Day list (today on top) + day detail add/delete + notes", "Pass"],
+        ["Expense sort (Date / Amount, asc/desc) + month filter", "Pass"],
         ["New expense for any date ('+ New'); delete a whole day", "Pass"],
+        ["Cascade visuals: green given-portion, survival reset, carried-debt rows", "Pass"],
+        ["Emergency-rescue popup fires (and only) when emergency is tapped", "Pass"],
+        ["Month notes: manual save + dedup'd auto-log of rebalances", "Pass"],
         ["Monthly snapshot: completed-month picker; figures computed as of month-end", "Pass"],
         ["Budget tab auto box + manual override; Net saved = available - spent", "Pass"],
         ["Project export -> valid 2-tabs-per-month .xls", "Pass"],
@@ -540,7 +624,8 @@ numbers([
     "First open -> create your master password (the backup reminder appears).",
     "Add -> Earned -> create a project; add a work row; type USD + Conv. Rate.",
     "When the payment lands, set Status -> Received — its month's budget caps fill automatically.",
-    "Add -> Expense -> open today -> log spends with a note; overspend is covered from the buffer.",
+    "Add -> Expense -> open today -> log spends with a note; overspend is auto-covered (buffer -> "
+    "other categories -> emergency), with each step shown on the dashboard and logged in Month notes.",
     "Dashboard -> watch Net saved, the pools, Emergency and Investment update.",
     "Data -> export a backup, set the Emergency cap, or Lock now.",
 ])
@@ -554,7 +639,12 @@ table(
         ["A task is Pending / Under Processing", "Funds nothing until marked Received"],
         ["Mark a task Received", "Received Date auto-sets to today; that month's pools fill"],
         ["Received Date in a later month", "Funds that later month, not the work month"],
-        ["Spend over a category cap", "Auto-drawn from the buffer; if buffer empty, shows uncovered"],
+        ["Spend over a category cap", "Covered in order: buffer -> other categories (pro-rata) -> emergency -> carried to next month"],
+        ["Other categories help cover", "Their lent-out amount turns green; the rest stays blank for later"],
+        ["Buffer + categories exhausted", "Emergency rescues to zero + reserves Rs.500/category survival (live month, once)"],
+        ["Emergency drained too", "Remaining shortfall splits evenly across the 3 categories and carries to next month"],
+        ["Carried debt next month", "Paid from that month's budget, then buffer, then emergency; any rest rolls on"],
+        ["Unspent survival at month-end", "Flows back into the emergency fund"],
         ["Emergency at cap", "New 50% inflow spills to Investment"],
         ["Manual budget set for a month", "Overrides the auto caps for that month only"],
         ["Net saved goes negative", "Spent beyond budget + buffer for the period"],
@@ -566,8 +656,13 @@ table(
 # ===========================================================================
 h(1, "20. Known limitations & deferred items")
 bullets([
-    "**Emergency withdrawals** are not implemented yet (deferred). The fund only fills; the "
-    "engine already supports refill-to-cap once withdrawals are added.",
+    "**Manual emergency withdrawals** are not implemented (deferred). The fund fills, and is now "
+    "tapped automatically by the overspend cascade (rescue + survival) and to clear carried "
+    "debt — but you cannot hand-withdraw from it.",
+    "**The survival allowance is a fixed Rs.500/category** constant (in `settings.insurancePerCat`), "
+    "not yet an editable field.",
+    "**Carried debt / survival display** is shown for the live current month; past-month notes "
+    "and logs are saved in the JSON but the Budget tab's notes card edits the current month only.",
     "**Forgetting the password loses on-device data** (no backdoor) — mitigated by Export.",
     "**No cloud sync / auto-backup** — by design; you own the backup via Export/Import.",
     "**Template 2 overrides** don't change the budget (the engine uses the received work log).",
@@ -580,10 +675,16 @@ h(1, "21. Roadmap & future plans")
 h(2, "21.1 Done")
 bullets([
     "Freelance projects, Templates 1 & 2, the USD->INR->45/55 chain, status tracking.",
-    "The earnings-driven money engine (received-date timing, 33/22/45, buffer auto-cover, "
-    "emergency waterfall, leftover sweep, manual override, net position) — pure & unit-tested.",
-    "Day-based expenses with notes (create for any date, delete a whole day); the Budget tab; "
-    "live emergency balance.",
+    "The earnings-driven money engine (received-date timing, 33/22/45, emergency waterfall, "
+    "leftover sweep, manual override, net position) — pure & unit-tested.",
+    "**The overspend cascade: buffer -> cross-category (pro-rata) -> emergency rescue + "
+    "Rs.500/category survival -> evenly-split carry-forward debt (cleared next month from "
+    "budget -> buffer -> emergency).**",
+    "**Cascade dashboard visuals: green given-away segments, the survival reset, carried-debt "
+    "rows (with spent/cap), the info panel, and the emergency-rescue popup.**",
+    "Day-based expenses with notes (create for any date, delete a whole day), now with "
+    "**Date/Amount sort and a month filter**; the Budget tab; live emergency balance.",
+    "**Per-month notes: a manual note plus an auto-log of every budget rebalance, saved in the JSON.**",
     "Project cards showing received vs outstanding totals with status-coloured counts; "
     "inline project rename; **monthly end-of-month dashboard snapshots**.",
     "Sort + status filter + received-by-month; spreadsheet export; JSON Import/Export.",
@@ -592,9 +693,10 @@ bullets([
 ])
 h(2, "21.2 Next candidates")
 bullets([
-    "**Emergency withdrawals**; **biometric unlock** (WebAuthn); **auto-lock timer**; "
+    "**Manual emergency withdrawals**; **biometric unlock** (WebAuthn); **auto-lock timer**; "
     "**change-password**.",
-    "**Configurable split percentages** as settings.",
+    "**Configurable split percentages and survival allowance** as settings.",
+    "**Browse past-month notes / auto-logs** in-app (currently the notes card edits the current month).",
     "**Investment / tax dashboards** and longer-horizon analytics.",
 ])
 
@@ -605,10 +707,15 @@ table(
     [
         ["After Bonus", "My Share + Bonus — split 30/50/20"],
         ["Personal (20%)", "Funds spending: 25 budget / 25 buffer / 50 emergency-invest"],
-        ["Budget pool / Buffer", "25% of received Personal each; buffer auto-covers overspend"],
-        ["Emergency fund", "Fills from 50% of Personal toward a cap; overflow -> Investment; carries forward"],
+        ["Budget pool / Buffer", "25% of received Personal each; buffer is the cascade's first cover"],
+        ["Overspend cascade", "Cover order for over-cap spend: buffer -> other categories -> emergency -> carried debt"],
+        ["Cross-category cover", "Other categories' unspent budget lending to a deficit, pro-rata to each leftover (shown green)"],
+        ["Survival allowance", "Rs.500/category lent from emergency in a rescue to last the month; unspent returns"],
+        ["Carried debt", "Uncovered overspend split evenly across categories and paid from next month's budget -> buffer -> emergency"],
+        ["Emergency fund", "Fills from 50% of Personal toward a cap; overflow -> Investment; also tapped by the cascade; carries forward"],
         ["Received Date", "When a payment landed; its month decides which pool it funds"],
         ["Net saved", "Available (budget + buffer) minus spent — reverse of spending"],
+        ["Month notes", "Per-month manual note + auto-log of rebalances, saved in the JSON"],
         ["Master password / verifier", "Locks the app; only a one-way verifier is stored"],
         ["AES-GCM / PBKDF2", "Encryption at rest / the password-to-key derivation"],
         ["PWA / service worker", "Installable offline web app / the script that caches it"],
@@ -623,7 +730,7 @@ code(
 ├── README.md  ·  .gitignore
 ├── evalue_mobile/            ← the offline, encrypted app (PWA)
 │   ├── index.html
-│   ├── manifest.webmanifest  ·  sw.js  (cache evalue-v24)
+│   ├── manifest.webmanifest  ·  sw.js  (cache evalue-v28)
 │   ├── css/{fonts.css, style.css}
 │   ├── fonts/inter.woff2                 (~48 KB, bundled)
 │   ├── js/
@@ -673,9 +780,12 @@ h(2, "D.2 Finance engine (js/finance.js)")
 table(
     ["Item", "Detail"],
     [
-        ["compute(data, settings, currentMonth)", "perMonth pools, current, emergency, investTotal, taxTotal, receivedByMonth"],
+        ["compute(data, settings, currentMonth)", "perMonth pools, current, emergency, investTotal, taxTotal, carryDebt, receivedByMonth"],
         ["Splits / Funding", "30/20/50; Personal 25/25/50; Budget 33/22/45; Received-date month, no shift"],
-        ["Waterfall / Leftovers", "Emergency to cap -> Investment; completed-month sweep Emergency then Investment"],
+        ["Overspend cascade", "buffer -> cross-category (pro-rata) -> emergency rescue + Rs.500/cat survival -> evenly-split carried debt"],
+        ["Carry-forward", "Carried debt paid next month from budget -> buffer -> emergency, in that order"],
+        ["per-month fields", "caps/spend/over/surplus, bufferUsed, crossUsed/crossFrom, emerRescue, insurance, uncovered, carryIn/Out (+ByBudget/Buffer/Emergency)"],
+        ["Waterfall / Leftovers", "Emergency to cap -> Investment; completed-month sweep (incl. unspent survival) Emergency then Investment"],
     ],
 )
 h(2, "D.3 Store data functions (js/store.js)")
@@ -687,6 +797,7 @@ table(
         ["addLogRow / updateLogCell / deleteLogRow", "Template 1 rows (auto 45/55, USD x conv, received-date auto)"],
         ["updateAllocationCell / recomputeAllocation", "Template 2 overrides"],
         ["setAllotment / setSetting", "Manual budget / emergency cap & opening balance"],
+        ["getMonthNotes / setMonthNote / addMonthAutoLog", "Read notes / save the manual note / append a dedup'd auto-log line"],
         ["exportJSON / importJSON / resetToSeed / wipe", "Backup / restore / clear"],
     ],
 )
@@ -696,7 +807,7 @@ code(
 · INR Received · Partner Share · My Share · Bonus · Received Date · Status""")
 
 spacer()
-p("End of document. Generated by docs/build_docs.py on 2026-06-13.", style="Standard")
+p("End of document. Generated by docs/build_docs.py on 2026-06-14.", style="Standard")
 
 # ===========================================================================
 #  ODT ASSEMBLY
@@ -827,7 +938,7 @@ meta_xml = '''<?xml version="1.0" encoding="UTF-8"?>
 <office:meta>
   <dc:title>Evalue - Personal Finance Tracker - Complete Documentation</dc:title>
   <dc:creator>Evalue project</dc:creator>
-  <dc:date>2026-06-13T00:00:00</dc:date>
+  <dc:date>2026-06-14T00:00:00</dc:date>
   <meta:generator>build_docs.py</meta:generator>
 </office:meta>
 </office:document-meta>'''
