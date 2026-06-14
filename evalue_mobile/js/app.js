@@ -19,6 +19,7 @@ let selectedCat = "Food";
 let addMode = "expense";
 let currentProjectId = null;
 let selectedMonth = null;   // "MM/YYYY" when a completed month is picked in Monthly mode
+let _rescueAck = "";        // de-dupes the emergency-rescue popup (one pop per distinct breach)
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -170,6 +171,35 @@ function renderEarnings() {
       <div class="value ${c.cls || ""}">${c.value}</div><div class="sub">${c.sub}</div></div>`).join("");
 }
 
+// ---------- overspend-cascade narration (shared by the pools card + the popup) ----------
+// Turns a month's computed pools into the ordered "how the overspend was covered"
+// steps: carried-debt clear → buffer → cross-category help → emergency → insurance
+// → still-uncovered. Used both inline on the dashboard and inside the alert modal.
+function cascadeLines(cur) {
+  const L = [];
+  if (cur.carryIn > 0) {
+    const cleared = cur.carryPaidByBudget + cur.carryPaidByBuffer + cur.carryPaidByEmergency;
+    const parts = [];
+    if (cur.carryPaidByBudget > 0) parts.push(`${fmt(cur.carryPaidByBudget)} from budget`);
+    if (cur.carryPaidByBuffer > 0) parts.push(`${fmt(cur.carryPaidByBuffer)} from buffer`);
+    if (cur.carryPaidByEmergency > 0) parts.push(`${fmt(cur.carryPaidByEmergency)} from emergency`);
+    L.push({ t: `Cleared <b>${fmt(cleared)}</b> debt carried from last month — ${parts.join(", ")}` });
+  }
+  if (cur.bufferUsed > 0)
+    L.push({ t: `Buffer absorbed <b>${fmt(cur.bufferUsed)}</b> <span class="muted">of ${fmt(cur.bufferPool)}</span>` });
+  if (cur.crossUsed > 0) {
+    const givers = CATS.filter((c) => cur.crossFrom[c] > 0).map((c) => `${c} ${fmt(cur.crossFrom[c])}`).join(" · ");
+    L.push({ t: `Other categories chipped in <b>${fmt(cur.crossUsed)}</b> — ${givers}` });
+  }
+  if (cur.emerRescue > 0)
+    L.push({ t: `Emergency fund rescued <b>${fmt(cur.emerRescue)}</b> to zero the categories`, cls: "warn" });
+  if (cur.insurance > 0)
+    L.push({ t: `Reserved <b>${fmt(cur.insurance)}</b> survival money (${fmt(cur.insurancePerCat)}/category) from emergency`, cls: "warn" });
+  if (cur.uncovered > 0)
+    L.push({ t: `Emergency exhausted — <b>${fmt(cur.uncovered)}</b> left uncovered (${fmt(cur.uncovered / CATS.length)}/category) → carried to next month`, cls: "bad" });
+  return L;
+}
+
 // ---------- budget & pools (earnings-driven) ----------
 function renderPools() {
   const card = $("poolsCard");
@@ -181,32 +211,110 @@ function renderPools() {
   card.hidden = false;
   $("poolsMonth").textContent = monthLabel(viewMonth());
 
+  // who overspent (named in each helper's "gave … to cover" line)
+  const overNames = CATS.filter((c) => cur.over[c] > 0).join(" & ") || "overspend";
+  const resetMode = cur.insurance > 0;            // emergency tapped + survival allotted -> caps reset to ₹500
+  const debtMode = cur.uncovered > 0;             // emergency drained -> shortfall split evenly & carried
+  const perCatDebt = debtMode ? cur.uncovered / CATS.length : 0;
+
   const catRows = CATS.map((c) => {
-    const cap = cur.caps[c], spent = cur.spend[c], rem = cur.remainingCap[c];
-    const over = Math.max(0, spent - cap);
-    const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : (spent > 0 ? 100 : 0);
-    const color = over > 0 ? "var(--bad)" : COLORS[c];
-    const sub = over > 0 ? `over by ${fmt(over)} — buffer covers` : `${fmt(rem)} left of ${fmt(cap)}`;
-    return `<div class="pool-row">
-      <div class="pool-head"><span class="pill ${c}">${c}</span><span class="pool-amt">${fmt(spent)} <span class="muted">/ ${fmt(cap)}</span></span></div>
-      <div class="pbar"><div class="pfill" style="width:${pct}%;background:${color}"></div></div>
-      <div class="pool-sub">${sub}</div></div>`;
+    const head = (amt) => `<div class="pool-head"><span class="pill ${c}">${c}</span><span class="pool-amt">${amt}</span></div>`;
+
+    // ---- Mode C: emergency drained, leftover shortfall split evenly across the categories ----
+    if (debtMode) {
+      const cap = cur.caps[c], spent = cur.spend[c];
+      return `<div class="pool-row">
+        ${head(`<span style="color:var(--bad)">−${fmt(perCatDebt)}</span>`)}
+        <div class="pbar"><div class="pseg" style="width:100%;background:var(--bad)"></div></div>
+        <div class="pool-sub">spent ${fmt(spent)} <span class="muted">/ ${fmt(cap)} cap</span> · <span style="color:var(--bad)">−${fmt(perCatDebt)} carried to next month</span></div></div>`;
+    }
+
+    // ---- Mode B: caps + buffer exhausted; every category restarts on its ₹500 survival money ----
+    if (resetMode) {
+      const surv = cur.insurancePerCat;
+      return `<div class="pool-row">
+        ${head(`${fmt(0)} <span class="muted">/ ${fmt(surv)}</span>`)}
+        <div class="pbar"><div class="pseg" style="width:0%;background:${COLORS[c]}"></div></div>
+        <div class="pool-sub">${fmt(surv)} survival left · unspent returns to emergency</div></div>`;
+    }
+
+    // ---- Mode A: normal — spent (own colour) + given-away (green) + blank (free for later) ----
+    const cap = cur.caps[c], spent = cur.spend[c], over = cur.over[c], gave = cur.crossFrom[c];
+    const spentPct = cap > 0 ? Math.min(100, (spent / cap) * 100) : (spent > 0 ? 100 : 0);
+    const gavePct = cap > 0 ? Math.max(0, Math.min(100 - spentPct, (gave / cap) * 100)) : 0;
+    const bars = `<div class="pseg" style="width:${spentPct}%;background:${COLORS[c]}"></div>` +
+                 (gave > 0 ? `<div class="pseg" style="width:${gavePct}%;background:var(--good)"></div>` : "");
+    let amt, sub;
+    if (over > 0) {
+      amt = `${fmt(spent)} <span class="muted">/ ${fmt(cap)}</span>`;
+      sub = `spent ${fmt(spent)} · <span style="color:var(--bad)">over ${fmt(over)}</span> — auto-covered · ₹0 left`;
+    } else if (gave > 0) {
+      amt = `${fmt(spent + gave)} <span class="muted">/ ${fmt(cap)}</span>`;
+      sub = `<span style="color:var(--good)">gave ${fmt(gave)}</span> to cover overspend - ${overNames} · ${fmt(cur.surplus[c] - gave)} left`;
+    } else {
+      amt = `${fmt(spent)} <span class="muted">/ ${fmt(cap)}</span>`;
+      sub = `${fmt(cur.remainingCap[c])} left of ${fmt(cap)}`;
+    }
+    return `<div class="pool-row">${head(amt)}<div class="pbar">${bars}</div><div class="pool-sub">${sub}</div></div>`;
   }).join("");
 
   const note = cur.fund <= 0
     ? `<div class="pool-note">No budget yet this month — it fills from payments <b>received this month</b> (₹0 so far). Mark a task “Received” with a received date in this month.</div>`
     : "";
 
+  // the cascade panel only appears when a breach happened (or old debt was cleared)
+  const lines = cascadeLines(cur);
+  let cascade = "";
+  if (cur.rescueTriggered || cur.carryIn > 0) {
+    const head = cur.rescueTriggered
+      ? `⚠️ Over budget — auto-rebalanced`
+      : `Cleared carried debt`;
+    cascade = `<div class="cascade"><div class="cascade-title">${head}</div>` +
+      lines.map((l) => `<div class="cascade-step ${l.cls || ""}">${l.t}</div>`).join("") + `</div>`;
+  }
+
   const summary = [
-    { label: "Buffer left", value: fmt(cur.bufferRemaining), sub: `of ${fmt(cur.bufferPool)}${cur.uncovered > 0 ? " · " + fmt(cur.uncovered) + " uncovered" : ""}` },
+    { label: "Buffer left", value: fmt(cur.bufferRemaining), sub: `of ${fmt(cur.bufferPool)}` },
     { label: "Emergency", value: fmt(fin.emergency), sub: `cap ${fmt(fin.emergencyCap)}` },
     { label: "Investment", value: fmt(fin.investTotal), sub: "pool" },
     { label: "Tax reserve", value: fmt(fin.taxTotal), sub: "30% set aside" },
   ];
+  if (cur.carryOut > 0) summary.push({ label: "Carried debt", value: fmt(cur.carryOut), sub: "owed to next month", cls: "neg" });
   const minis = `<div class="mini-kpis" style="margin-top:12px;">` + summary.map((c) =>
-    `<div class="mini-kpi"><div class="label">${c.label}</div><div class="value">${c.value}</div><div class="sub">${c.sub}</div></div>`).join("") + `</div>`;
+    `<div class="mini-kpi"><div class="label">${c.label}</div><div class="value ${c.cls || ""}">${c.value}</div><div class="sub">${c.sub}</div></div>`).join("") + `</div>`;
 
-  $("poolsBody").innerHTML = note + catRows + minis;
+  $("poolsBody").innerHTML = note + catRows + cascade + minis;
+}
+
+// ---------- emergency-rescue popup (live month only, one pop per distinct breach) ----------
+function maybeShowRescue(fin) {
+  if (monthlyActive()) return;                  // snapshots never pop — only the live month
+  const cur = fin.current;
+  if (!cur || !(cur.emerRescue > 0 || cur.insurance > 0)) return;  // only when EMERGENCY is tapped
+  const key = `${cur.month}|${cur.emerRescue}|${cur.insurance}|${cur.uncovered}`;
+  if (_rescueAck === key) return;               // already shown for this exact state
+  _rescueAck = key;
+  const body = `<p>Spending blew past every category cap <b>and</b> the buffer for <b>${monthLabelLong(cur.month)}</b>, so the emergency fund stepped in:</p>` +
+    `<div class="cascade in-modal">` +
+    cascadeLines(cur).map((l) => `<div class="cascade-step ${l.cls || ""}">${l.t}</div>`).join("") + `</div>` +
+    (cur.insurance > 0
+      ? `<p>Every category now has <b>${fmt(cur.insurancePerCat)}</b> to last the rest of the month; anything unspent flows back to the emergency fund.</p>`
+      : cur.uncovered > 0
+        ? `<p>The emergency fund is exhausted — <b>${fmt(cur.uncovered)}</b> (${fmt(cur.uncovered / CATS.length)} per category) is carried to next month and cleared by its earnings, then buffer, then emergency.</p>`
+        : "");
+  $("rescueAlertBody").innerHTML = body;
+  $("rescueAlert").hidden = false;
+}
+
+// ---------- auto-log: stamp a dated line into the month's notes when its rebalance state changes ----------
+function logMonthEvents() {
+  if (monthlyActive()) return;                  // only the live current month auto-logs
+  const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+  const cur = fin.current;
+  if (!cur || !(cur.rescueTriggered || cur.carryIn > 0)) return;   // nothing noteworthy this month
+  const sig = [cur.bufferUsed, cur.crossUsed, cur.emerRescue, cur.insurance, cur.uncovered, cur.carryIn].join("|");
+  const text = cascadeLines(cur).map((l) => l.t.replace(/<[^>]+>/g, "")).join("; ");
+  if (text) EvalueStore.addMonthAutoLog(cur.month, sig, text);
 }
 
 // ---------- charts ----------
@@ -273,11 +381,31 @@ const longDate = (d) => `${weekday(d)}, ${parseDMY(d).toLocaleDateString("en-IN"
 const dayTotalAll = (date) => CATS.reduce((s, c) => s + (DATA.data_by_date[date]?.[c] || []).reduce((a, e) => a + amtOf(e), 0), 0);
 const dayCount = (date) => CATS.reduce((s, c) => s + (DATA.data_by_date[date]?.[c] || []).length, 0);
 
+// expense day list — sort + month filter (mirrors the Earned section's controls)
+let expSortKey = "date", expSortDir = "desc", expMonthFilter = "all";
+
+function populateExpMonthFilter() {
+  const months = [...new Set(Object.keys(DATA.data_by_date).map(monthKey).filter(Boolean))];
+  if (!months.includes(CUR_MONTH)) months.push(CUR_MONTH);
+  months.sort((a, b) => EvalueFinance.cmpMonth(b, a));     // newest first
+  if (expMonthFilter !== "all" && !months.includes(expMonthFilter)) expMonthFilter = "all";
+  $("expMonthFilter").innerHTML = `<option value="all">All months</option>` +
+    months.map((m) => `<option value="${m}" ${m === expMonthFilter ? "selected" : ""}>${monthLabelLong(m)}</option>`).join("");
+}
+
 function renderDayList() {
   DATA = EvalueStore.getData();
-  const days = Object.keys(DATA.data_by_date);
-  if (!days.includes(TODAY)) days.push(TODAY);          // today is always present, at the top
-  days.sort((a, b) => parseDMY(b) - parseDMY(a));        // newest first
+  populateExpMonthFilter();
+  let days = Object.keys(DATA.data_by_date);
+  const showToday = expMonthFilter === "all" || expMonthFilter === CUR_MONTH;
+  if (showToday && !days.includes(TODAY)) days.push(TODAY);   // keep today available to log against
+  if (expMonthFilter !== "all") days = days.filter((d) => monthKey(d) === expMonthFilter);
+  const dir = expSortDir === "asc" ? 1 : -1;
+  days.sort((a, b) => dir * (expSortKey === "amount" ? (dayTotalAll(a) - dayTotalAll(b)) : (parseDMY(a) - parseDMY(b))));
+  if (!days.length) {
+    $("dayList").innerHTML = `<div class="empty-proj">No expenses${expMonthFilter !== "all" ? " in " + monthLabelLong(expMonthFilter) : " yet"}.</div>`;
+    return;
+  }
   $("dayList").innerHTML = days.map((d) => {
     const total = dayTotalAll(d), n = dayCount(d), isToday = d === TODAY;
     return `<div class="proj-item day-item" data-day="${d}">
@@ -344,6 +472,16 @@ function renderBudgetPanel() {
   $("budFood").value = man && man.Food ? man.Food : "";
   $("budTravel").value = man && man.Travel ? man.Travel : "";
   $("budExtra").value = man && man.Extra ? man.Extra : "";
+
+  // month notes (manual + auto-log), newest log entry first
+  $("noteMonth").textContent = monthLabel(CUR_MONTH);
+  const notes = EvalueStore.getMonthNotes(CUR_MONTH);
+  $("monthNote").value = notes.manual || "";
+  $("monthAutoLog").innerHTML = (notes.auto && notes.auto.length)
+    ? `<div class="autolog-title">Auto log — budget rebalances</div>` +
+      notes.auto.slice().reverse().map((e) =>
+        `<div class="autolog-row"><span class="autolog-date">${escapeHtml(e.date)}</span>${escapeHtml(e.text)}</div>`).join("")
+    : `<div class="autolog-empty">No rebalances logged this month.</div>`;
 }
 
 // ---------- data tab: live emergency balance + export area ----------
@@ -426,6 +564,8 @@ function render() {
   renderKpis(dates);
   renderEarnings();
   renderPools();
+  maybeShowRescue(finForView());
+  logMonthEvents();
   renderDaily(dates);
   renderCumulative(dates);
   renderDoughnut(dates);
@@ -694,6 +834,15 @@ function wire() {
     openDay(date);
   });
 
+  // expense sort + month filter (mirrors the Earned controls)
+  $("expSort").addEventListener("change", () => { expSortKey = $("expSort").value; renderDayList(); });
+  $("expSortDir").addEventListener("click", () => {
+    expSortDir = expSortDir === "asc" ? "desc" : "asc";
+    $("expSortDir").textContent = expSortDir === "asc" ? "↑ Asc" : "↓ Desc";
+    renderDayList();
+  });
+  $("expMonthFilter").addEventListener("change", () => { expMonthFilter = $("expMonthFilter").value; renderDayList(); });
+
   // expense day list -> open a day; back to the list
   $("dayList").addEventListener("click", (e) => {
     const item = e.target.closest(".day-item"); if (!item) return;
@@ -730,6 +879,10 @@ function wire() {
   $("budgetClearBtn").addEventListener("click", () => {
     const m = $("budMonth").value.trim();
     try { EvalueStore.setAllotment(m, 0, 0, 0); $("budFood").value = $("budTravel").value = $("budExtra").value = ""; toast("Back to auto ✓"); renderBudgetPanel(); }
+    catch (err) { toast(err.message, false); }
+  });
+  $("monthNoteSave").addEventListener("click", () => {
+    try { EvalueStore.setMonthNote(CUR_MONTH, $("monthNote").value); toast("Note saved ✓"); renderBudgetPanel(); }
     catch (err) { toast(err.message, false); }
   });
 
@@ -927,6 +1080,7 @@ function wireLock() {
   $("lockBtn").addEventListener("click", () => { EvalueStore.lock(); route(); });
   $("reminderExportBtn").addEventListener("click", () => { downloadBackup(); hideBackupReminder(); });
   $("reminderLaterBtn").addEventListener("click", hideBackupReminder);
+  $("rescueAlertOk").addEventListener("click", () => { $("rescueAlert").hidden = true; });
 }
 
 // ---------- boot ----------

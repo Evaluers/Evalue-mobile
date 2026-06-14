@@ -166,6 +166,20 @@
             <div><h3>📅 Daily expenses</h3><p class="hint">Tap a day to add or review its spends, or “+ New” to log one for any date.</p></div>
             <button class="btn slim" id="newExpenseBtn">+ New</button>
           </div>
+          <div class="sort-bar">
+            <span class="muted">Sort</span>
+            <select class="inp" id="expSort">
+              <option value="date">Date</option>
+              <option value="amount">Amount</option>
+            </select>
+            <button class="btn slim ghost" id="expSortDir">↓ Desc</button>
+          </div>
+          <div class="sort-bar">
+            <span class="muted">Month</span>
+            <select class="inp" id="expMonthFilter">
+              <option value="all">All months</option>
+            </select>
+          </div>
           <div id="dayList"></div>
         </div>
       </div>
@@ -192,6 +206,13 @@
               <button class="btn ghost" type="button" id="budgetClearBtn">Back to auto</button>
             </div>
           </form>
+        </div>
+        <div class="card">
+          <h3>📝 Month notes — <span id="noteMonth"></span></h3>
+          <p class="hint">Your own notes for this month, plus an <b>automatic log</b> of every budget rebalance (saved with your data).</p>
+          <textarea id="monthNote" placeholder="Write anything about this month…"></textarea>
+          <div class="btn-row"><button class="btn" id="monthNoteSave">Save note</button></div>
+          <div id="monthAutoLog"></div>
         </div>
       </div>
     </section>
@@ -331,6 +352,17 @@
   </nav>
 
   <div class="toast" id="toast"></div>
+
+  <!-- emergency-rescue alert: pops when overspend breaches the buffer this month -->
+  <div class="modal-overlay" id="rescueAlert" hidden>
+    <div class="modal-card">
+      <h3>⚠️ Budget breach</h3>
+      <div id="rescueAlertBody"></div>
+      <div class="btn-row">
+        <button class="btn" id="rescueAlertOk">Got it</button>
+      </div>
+    </div>
+  </div>
 
   <!-- one-time backup reminder shown right after the password is created -->
   <div class="modal-overlay" id="backupReminder" hidden>
