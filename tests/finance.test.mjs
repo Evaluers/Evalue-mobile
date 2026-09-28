@@ -21,14 +21,92 @@ test("seed generator: deterministic across calls", () => {
 });
 
 test("seed generator: realistic shape (months, budgets, expenses exist)", () => {
-  const { data, months, expected } = generateSeed(finance);
+  const { data, months, expected, stipendSource } = generateSeed(finance);
   assert.equal(months.length, 3);
   assert.ok(expected.expenseEntries > 40, "seed should create many expense entries");
   for (const mk of months) {
     assert.deepEqual(data.monthly_allotment[mk], expected.budgets);
-    assert.equal(data.saved_section[mk], 25000);
   }
+  // income arrives via a recurring stipend source, not saved_section
+  assert.equal(data.income_sources.length, 1);
+  assert.equal(stipendSource.amount, expected.stipend);
+  assert.equal(stipendSource.freq.kind, "monthly");
   assert.ok(expected.totalSpent > 0);
+});
+
+// ------------------------------------------------ income sources → engine
+test("engine via store: stipend source funds its months", async () => {
+  const { makeSandbox, fromVM } = await import("./helpers/sandbox.js");
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  const today = store.today();                       // DD/MM/YYYY
+  const day = Number(today.split("/")[0]);
+  store.saveIncome({
+    name: "College stipend",
+    amount: 25000,
+    freq: { kind: "monthly", every: 1, on: day },    // lands TODAY (created today)
+  });
+  const mk = store.monthOf(today);
+  const fin = finance.compute(store.getData(), store.getSettings(), mk, store);
+  const cur = fin.current;
+  assert.ok(cur, "current month present");
+  assert.equal(cur.incomeTotal, 25000);
+  assert.equal(cur.fund, 25000);
+  assert.equal(fromVM(cur.income[0]).name, "College stipend");
+  // budget = 25% of fund, caps split 33/22/45
+  assert.equal(cur.budgetPool, 6250);
+  assert.ok(cur.caps.Food > 2000 && cur.caps.Food < 2100);
+});
+
+test("income schedules: monthly never backdates; all kinds resolve", async () => {
+  const { makeSandbox } = await import("./helpers/sandbox.js");
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  const { fromVM } = await import("./helpers/sandbox.js");
+  const B = (s, a, b) => fromVM(store.incomesBetween(s, a, b)).map((h) => h.date);
+  // created 28/09, "on the 1st" -> first landing 01/10 (never 01/09)
+  const m = { id: 1, name: "s", amount: 100, active: true, created: "28/09/2026",
+    freq: { kind: "monthly", every: 1, on: 1 } };
+  assert.deepEqual(B(m, "", "30/11/2026"), ["01/10/2026", "01/11/2026"]);
+  // weekly: every 2 weeks on Mondays from a known Monday
+  const w = { id: 2, name: "w", amount: 500, active: true, created: "07/09/2026",
+    freq: { kind: "weekly", every: 2, weekday: 1 } };   // 07/09/2026 is a Monday
+  assert.deepEqual(B(w, "", "30/09/2026"), ["07/09/2026", "21/09/2026"]);
+  // fortnightly from an anchor
+  const f = { id: 3, name: "f", amount: 900, active: true, created: "01/09/2026",
+    freq: { kind: "fortnightly", anchor: "05/09/2026" } };
+  assert.deepEqual(B(f, "", "20/09/2026"), ["05/09/2026", "19/09/2026"]);
+  // custom N-day cycle
+  const c = { id: 4, name: "c", amount: 300, active: true, created: "01/09/2026",
+    freq: { kind: "custom_days", every: 10, anchor: "02/09/2026" } };
+  assert.deepEqual(B(c, "", "25/09/2026"), ["02/09/2026", "12/09/2026", "22/09/2026"]);
+  // one-time
+  const o = { id: 5, name: "o", amount: 5000, active: true, created: "01/09/2026",
+    freq: { kind: "once", on: "15/12/2026" } };
+  assert.deepEqual(B(o, "", "31/12/2026"), ["15/12/2026"]);
+  // paused + zero-amount contribute nothing
+  assert.deepEqual(B({ ...m, active: false }, "", "30/11/2026"), []);
+  assert.deepEqual(B({ ...m, amount: 0 }, "", "30/11/2026"), []);
+});
+
+test("nextIncomeOn returns the earliest strictly-future landing", async () => {
+  const { makeSandbox } = await import("./helpers/sandbox.js");
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  const s = store.saveIncome({ name: "s", amount: 100, freq: { kind: "monthly", every: 1, on: 1 } });
+  const next = store.nextIncomeOn(s, store.today());
+  assert.ok(next && next.date, "has a next landing");
+  const [d, m, y] = next.date.split("/").map(Number);
+  // chronology: the next landing is today or later, never in the past
+  const [td, tm, ty] = store.today().split("/").map(Number);
+  assert.ok(new Date(y, m - 1, d) >= new Date(ty, tm - 1, td));
+});
+
+test("engine without store: sources are ignored (pure engine unchanged)", () => {
+  const { data, currentMonth } = generateSeed(finance);
+  const fin = finance.compute(data, data.settings, currentMonth);
+  assert.equal(fin.current.incomeTotal, 0);
+  assert.equal(fin.current.fund, 0);
 });
 
 test("engine on seed data: every month spends within its manual budget", () => {

@@ -57,31 +57,11 @@
    * @param {object} [store]    optional store handle (listIncomes/incomesBetween)
    *                            — when present, recurring income sources fund months
    */
-  function compute(data, settings, currentMonth) {
+  function compute(data, settings, currentMonth, store) {
     settings = Object.assign({}, DEFAULTS, settings || {});
     data = data || {};
     const projects = (data.earnings && data.earnings.projects) || [];
     const dbd = data.data_by_date || {};
-
-    // 0) Recurring income sources: resolve every active source into concrete
-    //    landings and treat them as the month's income fund. This is how a
-    //    stipend/salary feeds the pools — projects are additive on top.
-    const incomeM = {};                       // "MM/YYYY" -> [{id,name,amount,date}]
-    if (typeof store !== "undefined" && store && typeof store.listIncomes === "function") {
-      const horizon = Object.keys(spendM).concat(Object.keys(personalM));
-      let maxMk = currentMonth || "";
-      for (const mk of horizon) if (cmpMonth(mk, maxMk) > 0) maxMk = mk;
-      const endDMY = maxMk ? `${maxMk.split("/")[0]}/01/${maxMk.split("/")[1]}`.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, (vv, mm, yy) => {
-        const y = +yy, m = +mm;
-        return `${String(new Date(y, m, 0).getDate()).padStart(2, "0")}/${mm}/${yy}`;
-      }) : "";
-      for (const s of store.listIncomes()) {
-        for (const hit of store.incomesBetween(s, "", endDMY)) {
-          const mk = monthOf(hit.date); if (!mk) continue;
-          (incomeM[mk] = incomeM[mk] || []).push({ id: s.id, name: s.name, amount: hit.amount, date: hit.date });
-        }
-      }
-    }
 
     // 1) Personal / Tax / Invest per RECEIVED-month — only from RECEIVED payments.
     //    A payment funds the month it LANDS in (its Received Date), e.g. work on
@@ -107,6 +87,28 @@
       const mk = monthOf(date); if (!mk) continue;
       spendM[mk] = spendM[mk] || { Food: 0, Travel: 0, Extra: 0 };
       for (const c of CATS) for (const e of (dbd[date][c] || [])) spendM[mk][c] += amt(e);
+    }
+
+    // 2b) Recurring income sources: resolve every active source into concrete
+    //     landings and treat them as the month's income fund. This is how a
+    //     stipend/salary feeds the pools — projects are additive on top.
+    const incomeM = {};                       // "MM/YYYY" -> [{id,name,amount,date}]
+    if (store && typeof store.listIncomes === "function") {
+      const horizon = Object.keys(spendM).concat(Object.keys(personalM));
+      let maxMk = currentMonth || "";
+      for (const mk of horizon) if (cmpMonth(mk, maxMk) > 0) maxMk = mk;
+      // resolve income up to the LAST DAY of the furthest month in play
+      let endDMY = "";
+      if (maxMk) {
+        const [mm, yy] = maxMk.split("/").map(Number);
+        endDMY = `${String(new Date(yy, mm, 0).getDate()).padStart(2, "0")}/${pad(mm)}/${yy}`;
+      }
+      for (const s of store.listIncomes()) {
+        for (const hit of store.incomesBetween(s, "", endDMY)) {
+          const mk = monthOf(hit.date); if (!mk) continue;
+          (incomeM[mk] = incomeM[mk] || []).push({ id: s.id, name: s.name, amount: hit.amount, date: hit.date });
+        }
+      }
     }
 
     // 3) Build the chronological month list (received months, spend months, current)

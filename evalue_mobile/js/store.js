@@ -71,13 +71,16 @@ const EvalueStore = (function () {
 
     switch (f.kind) {
       case "monthly": {
-        const every = Math.max(1, f.every | 0 || 1), on = _clampDay(end.getFullYear(), end.getMonth(), f.on || 1);
-        // walk months from the source's creation month up to `end`
+        const every = Math.max(1, f.every | 0 || 1);
+        // walk months from the source's creation month up to `end`; occurrences
+        // before the source existed are never generated
         const created = _parseDMY(s.created) || end;
         for (let dt = new Date(created.getFullYear(), created.getMonth(), 1), guard = 0; guard < 1200; guard++, dt.setMonth(dt.getMonth() + 1)) {
           const y = dt.getFullYear(), m0 = dt.getMonth();
           if ((m0 + y * 12 - (created.getFullYear() * 12 + created.getMonth())) % every !== 0) continue;
-          if (!push(new Date(y, m0, _clampDay(y, m0, f.on || 1)))) break;
+          const occ = new Date(y, m0, _clampDay(y, m0, f.on || 1));
+          if (occ < created) continue;       // e.g. created 28th, "on the 1st" -> first is next month
+          if (!push(occ)) break;
         }
         break;
       }
@@ -114,7 +117,8 @@ const EvalueStore = (function () {
       }
       default: break;                      // unknown kind -> contributes nothing
     }
-    return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+    // chronological sort (DD/MM/YYYY strings compare wrong lexicographically)
+    return out.sort((a, b) => (_parseDMY(a.date) || 0) - (_parseDMY(b.date) || 0));
   }
 
   /** Next landing of a source strictly after `from` ("DD/MM/YYYY"), or null. */
