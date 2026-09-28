@@ -236,13 +236,67 @@
       </div>
     </section>
 
-    <!-- ============ INCOME (stipend + budgets) ============ -->
+    <!-- ============ INCOME (sources + budgets) ============ -->
     <section class="view" id="view-income">
-      <!-- Income sources card is added in the next step (stipend tracking). -->
+      <div class="card" id="incomeCard">
+        <div class="row-between">
+          <div>
+            <h3>💰 Income sources</h3>
+            <p class="hint">Recurring streams that fund each month — stipend, salary, freelance, anything. The budget pools fill from these automatically.</p>
+          </div>
+          <button class="btn slim" id="newIncomeBtn">+ Add</button>
+        </div>
+        <div id="incomeList"></div>
+
+        <form id="incomeForm" class="fields" hidden style="margin-top:12px;">
+          <label class="fld">Name
+            <input type="text" id="inName" placeholder="e.g. College stipend, Internship" required />
+          </label>
+          <label class="fld">Amount (₹) per occurrence
+            <input type="number" id="inAmt" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" required />
+          </label>
+          <label class="fld">Repeats
+            <select class="inp" id="inFreq">
+              <option value="monthly">Monthly</option>
+              <option value="fortnightly">Fortnightly</option>
+              <option value="weekly">Weekly</option>
+              <option value="custom_days">Every N days</option>
+              <option value="once">One-time</option>
+            </select>
+          </label>
+          <label class="fld" id="inEveryWrap">Every
+            <input type="number" id="inEvery" min="1" step="1" value="1" />
+          </label>
+          <label class="fld" id="inOnWrap">Day of month
+            <input type="number" id="inOn" min="1" max="31" step="1" value="1" />
+          </label>
+          <label class="fld" id="inWeekdayWrap">Weekday
+            <select class="inp" id="inWeekday">
+              <option value="0">Sunday</option>
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+            </select>
+          </label>
+          <label class="fld" id="inAnchorWrap">First credit on (DD/MM/YYYY)
+            <input type="text" id="inAnchor" inputmode="numeric" placeholder="DD/MM/YYYY" />
+          </label>
+          <label class="fld">Note (optional)
+            <input type="text" id="inNote" placeholder="e.g. from university, monthly bank credit" />
+          </label>
+          <div class="btn-row">
+            <button class="btn" type="submit" id="inSaveBtn">Save source</button>
+            <button class="btn ghost" type="button" id="inCancelBtn">Cancel</button>
+          </div>
+        </form>
+      </div>
 
       <div class="card pools-card">
         <h3>This month's budget — <span id="budgetBoxMonth"></span></h3>
-        <p class="hint">Auto-computed from payments <b>received this month</b> (25% of the Personal, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45). Updates by itself as payments arrive.</p>
+        <p class="hint" id="budgetBoxHint">Fills automatically from income sources received this month (25% Personal → budget, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45; 25% buffer; 50% emergency/invest).</p>
         <div id="budgetBox"></div>
       </div>
       <div class="card">

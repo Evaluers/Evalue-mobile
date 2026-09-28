@@ -204,6 +204,11 @@ textarea { min-height: 120px; resize: vertical; font-size: 12.5px; }
 /* 3-up segmented toggle keeps even widths */
 .seg.three button { font-size: 13px; padding: 11px 6px; }
 
+/* ---------- income sources ---------- */
+.income-item .pval .big { color: var(--good); }
+.income-next b { color: var(--accent); }
+.paused-chip { font-size: 10px; font-weight: 700; color: var(--muted); background: rgba(138,150,179,.15); padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
+
 /* received-by-month summary (shown when sorting projects by Month) */
 .month-summary { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
 .ms-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 8px; }

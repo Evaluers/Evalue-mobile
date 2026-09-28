@@ -5,57 +5,12 @@
    the moment the test process exits (nothing is written to disk anywhere). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
-import vm from "node:vm";
-import { webcrypto } from "node:crypto";
 import { createRequire } from "node:module";
+import { makeSandbox, flush, fromVM } from "./helpers/sandbox.js";
 
 const require = createRequire(import.meta.url);
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const src = (p) => readFileSync(join(root, "evalue_mobile", p), "utf8");
 
-/** In-memory localStorage + sandbox holding the REAL store/crypto modules. */
-function makeSandbox() {
-  const bag = new Map();
-  const localStorage = {
-    getItem: (k) => (bag.has(k) ? bag.get(k) : null),
-    setItem: (k, v) => bag.set(k, String(v)),
-    removeItem: (k) => bag.delete(k),
-    clear: () => bag.clear(),
-  };
-  const sandbox = {
-    localStorage,
-    console,
-    crypto: webcrypto,
-    TextEncoder,
-    TextDecoder,
-    btoa: globalThis.btoa,
-    atob: globalThis.atob,
-    setTimeout,
-    clearTimeout,
-  };
-  vm.createContext(sandbox);
-  // Top-level consts don't attach to the sandbox global, so append an export
-  // line that runs in the same script scope.
-  const script = [
-    src("js/crypto.js"),
-    src("js/seed.js"),
-    src("js/store.js"),
-    "\n;globalThis.__out = { store: EvalueStore };",
-  ].join("\n;\n");
-  vm.runInContext(script, sandbox);
-  return { sandbox, localStorage, store: sandbox.__out.store };
-}
-
-// persist writes are async (encrypt → setItem); give the chain a moment.
-const flush = () => new Promise((r) => setTimeout(r, 50));
-
-// Objects built inside the VM sandbox have a different Object.prototype, so
-// deepStrictEqual fails cross-realm. Normalise through JSON before comparing.
-const fromVM = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
 
 // ------------------------------------------------------------- lock / unlock
 test("setup → add expenses → relock → unlock roundtrip keeps data", async () => {

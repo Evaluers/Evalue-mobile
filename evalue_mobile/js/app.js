@@ -20,6 +20,11 @@ let currentProjectId = null;
 let selectedMonth = null;   // "MM/YYYY" when a completed month is picked in Monthly mode
 let _rescueAck = "";        // de-dupes the emergency-rescue popup (one pop per distinct breach)
 
+// compute() with income sources: the store handle lets the engine resolve
+// recurring income landings. Alias keeps call sites short.
+const computeWith = (data, settings, month) =>
+  EvalueFinance.compute(data, settings, month, EvalueStore);
+
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
@@ -91,7 +96,7 @@ function dataUpTo(mk) {
   return out;
 }
 function viewData() { return monthlyActive() ? dataUpTo(selectedMonth) : EvalueStore.getData(); }
-function finForView() { return EvalueFinance.compute(viewData(), EvalueStore.getSettings(), viewMonth()); }
+function finForView() { return computeWith(viewData(), EvalueStore.getSettings(), viewMonth()); }
 
 // ---------- date range (anchored to the REAL current month) ----------
 function activeDates() {
@@ -334,7 +339,7 @@ function maybeShowRescue(fin) {
 // ---------- auto-log: stamp a dated line into the month's notes when its rebalance state changes ----------
 function logMonthEvents() {
   if (monthlyActive()) return;                  // only the live current month auto-logs
-  const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+  const fin = computeWith(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
   const cur = fin.current;
   if (!cur || !(cur.rescueTriggered || cur.carryIn > 0)) return;   // nothing noteworthy this month
   const sig = [cur.bufferUsed, cur.crossUsed, cur.emerRescue, cur.insurance, cur.uncovered, cur.carryIn].join("|");
@@ -468,15 +473,87 @@ function renderDayEntries() {
       </div></div>`).join("");
 }
 
+// ---------- income sources (Income tab) ----------
+const FREQ_LABEL = { monthly: "monthly", fortnightly: "fortnightly", weekly: "weekly", custom_days: "day cycle", once: "one-time" };
+let editingIncomeId = 0;   // 0 = creating
+
+function incomeScheduleText(s) {
+  const f = s.freq || {};
+  if (f.kind === "monthly") return `monthly · day ${f.on}${(f.every | 0) > 1 ? ` · every ${f.every} months` : ""}`;
+  if (f.kind === "weekly") return `weekly · ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][f.weekday | 0]}${(f.every | 0) > 1 ? ` · every ${f.every} weeks` : ""}`;
+  if (f.kind === "fortnightly") return `fortnightly · from ${f.anchor || s.created}`;
+  if (f.kind === "custom_days") return `every ${f.every || 1} days · from ${f.anchor || s.created}`;
+  if (f.kind === "once") return `one-time · ${f.on || s.created}`;
+  return f.kind || "?";
+}
+
+function renderIncomes() {
+  const el = $("incomeList");
+  const list = EvalueStore.listIncomes();
+  if (!list.length) {
+    el.innerHTML = `<div class="empty-proj">No income sources yet — tap “+ Add” to add your stipend, salary, anything recurring.</div>`;
+    return;
+  }
+  el.innerHTML = list.map((s) => {
+    const next = EvalueStore.nextIncomeOn(s, TODAY);
+    const nextTxt = s.active === false
+      ? `<span style="color:var(--muted)">paused</span>`
+      : next ? `next credit <b>${next.date}</b>` : `no upcoming credit`;
+    return `<div class="proj-item income-item" data-id="${s.id}">
+      <div>
+        <div class="pname">${escapeHtml(s.name)}${s.active === false ? ' <span class="paused-chip">paused</span>' : ""}</div>
+        <div class="pmeta">${incomeScheduleText(s)} · <span class="income-next">${nextTxt}</span></div>
+        ${s.note ? `<div class="pmeta">${escapeHtml(s.note)}</div>` : ""}
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="pval"><div class="big" style="color:var(--good)">${fmt(s.amount)}</div><div class="ptag" style="color:var(--muted)">${FREQ_LABEL[s.freq.kind] || s.freq.kind}</div></div>
+        <button class="icon-btn" data-income-act="edit" title="Edit">✏️</button>
+        <button class="icon-btn ${s.active === false ? "" : "danger"}" data-income-act="toggle" title="${s.active === false ? "Resume" : "Pause"}">${s.active === false ? "▶" : "⏸"}</button>
+      </div></div>`;
+  }).join("");
+}
+
+function showIncomeForm(src) {
+  editingIncomeId = src ? src.id : 0;
+  $("incomeForm").hidden = false;
+  $("inName").value = src ? src.name : "";
+  $("inAmt").value = src ? src.amount : "";
+  $("inFreq").value = src ? src.freq.kind : "monthly";
+  $("inEvery").value = src && src.freq.every ? src.freq.every : 1;
+  $("inOn").value = src && src.freq.on ? src.freq.on : 1;
+  $("inWeekday").value = src ? String(src.freq.weekday | 0) : "1";
+  $("inAnchor").value = src && src.freq.anchor ? src.freq.anchor : "";
+  $("inNote").value = src ? src.note : "";
+  $("inSaveBtn").textContent = src ? "Save changes" : "Add source";
+  syncIncomeFormFields();
+  $("incomeForm").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// show only the fields the chosen frequency actually uses
+function syncIncomeFormFields() {
+  const kind = $("inFreq").value;
+  const show = (id, on) => { $(id).hidden = !on; };
+  show("inEveryWrap", kind === "monthly" || kind === "weekly" || kind === "custom_days");
+  show("inOnWrap", kind === "monthly");
+  show("inWeekdayWrap", kind === "weekly");
+  show("inAnchorWrap", kind === "fortnightly" || kind === "custom_days");
+}
+
+function hideIncomeForm() { $("incomeForm").hidden = true; editingIncomeId = 0; }
+
 // ---------- budget panel (auto box + manual override) ----------
 function renderBudgetPanel() {
   DATA = EvalueStore.getData();
   $("budgetBoxMonth").textContent = monthLabel(CUR_MONTH);
-  const fin = EvalueFinance.compute(DATA, EvalueStore.getSettings(), CUR_MONTH);
+  const fin = computeWith(DATA, EvalueStore.getSettings(), CUR_MONTH);
   const cur = fin.current;
   const manual = !!(cur && cur.manual);
   const total = cur ? cur.budgetPool : 0;
-  const head = `<div class="budget-total">${fmt(total)} <span class="muted">total · ${manual ? "manual override" : "auto"}</span></div>`;
+  const incomeNow = (cur && cur.income ? cur.income : []);
+  const incomeLine = incomeNow.length
+    ? `<div class="pool-note">💰 Funded by: ${incomeNow.map((e) => `<b>${escapeHtml(e.name)}</b> ${fmt(e.amount)} (${e.date})`).join(" · ")}${incomeNow.length > 1 ? " — total " + fmt(incomeNow.reduce((s, e) => s + e.amount, 0)) : ""}</div>`
+    : "";
+  const head = `<div class="budget-total">${fmt(total)} <span class="muted">total · ${manual ? "manual override" : incomeNow.length ? "from income" : "auto"}</span></div>`;
   const note = (cur && cur.fund <= 0 && !manual)
     ? `<div class="pool-note">₹0 so far — this month fills from payments <b>received this month</b>. Mark a task “Received” with a received date in ${monthLabel(CUR_MONTH)} (in Earned).</div>` : "";
   const rows = CATS.map((c) => {
@@ -490,7 +567,7 @@ function renderBudgetPanel() {
       <div class="pbar"><div class="pfill" style="width:${pct}%;background:${color}"></div></div>
       <div class="pool-sub">${sub}</div></div>`;
   }).join("");
-  $("budgetBox").innerHTML = head + note + rows;
+  $("budgetBox").innerHTML = head + incomeLine + note + rows;
   // prefill manual form for the current month
   $("budMonth").value = CUR_MONTH;
   const man = DATA.monthly_allotment[CUR_MONTH];
@@ -512,7 +589,7 @@ function renderBudgetPanel() {
 // ---------- data tab: live emergency balance + export area ----------
 function renderEmergencyStatus() {
   const st = EvalueStore.getSettings();
-  const fin = EvalueFinance.compute(EvalueStore.getData(), st, CUR_MONTH);
+  const fin = computeWith(EvalueStore.getData(), st, CUR_MONTH);
   const bal = fin.emergency, cap = fin.emergencyCap;
   const pct = cap > 0 ? Math.min(100, (bal / cap) * 100) : (bal > 0 ? 100 : 0);
   const added = Math.max(0, bal - st.emergencyStart);
@@ -563,7 +640,7 @@ function exportProjectsExcel() {
 // ---------- monthly snapshot picker (the side dropdown) ----------
 // Completed months = months that have activity and have already ended.
 function completedMonths() {
-  const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+  const fin = computeWith(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
   const ms = fin.perMonth.map((m) => m.month).filter((m) => EvalueFinance.cmpMonth(m, CUR_MONTH) < 0);
   return [...new Set(ms)].sort((a, b) => EvalueFinance.cmpMonth(b, a)); // newest first
 }
@@ -640,7 +717,7 @@ function renderProjects() {
   // when sorting by Month, show received funds per month (the month each payment landed in)
   let summary = "";
   if (projSortKey === "month") {
-    const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+    const fin = computeWith(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
     const months = Object.keys(fin.receivedByMonth).sort((a, b) => EvalueFinance.cmpMonth(b, a));
     if (months.length) {
       summary = `<div class="month-summary"><div class="ms-title">Received by month</div>` +
@@ -805,7 +882,7 @@ function switchView(name, nav) {
   if (name === "dash") render();          // always recompute the dashboard when opened
   else if (name === "expenses") renderDayList();
   else if (name === "projects") { renderEarnings(); renderProjects(); }
-  else if (name === "income") renderBudgetPanel();
+  else if (name === "income") { renderIncomes(); renderBudgetPanel(); }
   else if (name === "data") renderDataPanel();   // refresh export + live emergency balance
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -883,6 +960,50 @@ function wire() {
     const btn = e.target.closest(".del"); if (!btn) return;
     try { EvalueStore.deleteExpense(currentDay, btn.dataset.cat, Number(btn.dataset.index)); toast("Deleted ✓"); renderDayEntries(); }
     catch (err) { toast(err.message, false); }
+  });
+
+  // ---- income sources ----
+  $("newIncomeBtn").addEventListener("click", () => showIncomeForm(null));
+  $("inFreq").addEventListener("change", syncIncomeFormFields);
+  $("inCancelBtn").addEventListener("click", hideIncomeForm);
+  $("incomeForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    try {
+      EvalueStore.saveIncome({
+        id: editingIncomeId,
+        name: $("inName").value,
+        amount: $("inAmt").value,
+        freq: {
+          kind: $("inFreq").value,
+          every: $("inEvery").value,
+          on: $("inOn").value,
+          weekday: $("inWeekday").value,
+          anchor: $("inAnchor").value.trim(),
+        },
+        note: $("inNote").value,
+      });
+      toast(editingIncomeId ? "Source updated ✓" : "Income source added ✓");
+      hideIncomeForm();
+      renderIncomes(); renderBudgetPanel();
+    } catch (err) { toast(err.message, false); }
+  });
+  $("incomeList").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-income-act]");
+    const item = e.target.closest(".income-item");
+    if (!item) return;
+    const id = Number(item.dataset.id);
+    if (btn && btn.dataset.incomeAct === "edit") {
+      showIncomeForm(EvalueStore.getIncome(id));
+    } else if (btn && btn.dataset.incomeAct === "toggle") {
+      try {
+        const s = EvalueStore.getIncome(id);
+        EvalueStore.setIncomeActive(id, s.active === false);
+        toast(s.active === false ? "Source paused" : "Source resumed ✓");
+        renderIncomes(); renderBudgetPanel();
+      } catch (err) { toast(err.message, false); }
+    } else if (!btn) {
+      showIncomeForm(EvalueStore.getIncome(id));   // tap row -> edit
+    }
   });
 
   // budget: manual override + back-to-auto
