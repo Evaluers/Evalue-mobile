@@ -1,0 +1,5 @@
+// Root build file — pulls the Android Gradle Plugin. No wrapper is committed;
+// CI installs Gradle via gradle/actions/setup-gradle (see .github/workflows).
+plugins {
+  id 'com.android.application' version '8.5.2' apply false
+}

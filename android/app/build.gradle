@@ -1,0 +1,43 @@
+plugins {
+  id 'com.android.application'
+}
+
+android {
+  namespace 'com.evaluers.evalue'
+  compileSdk 34
+
+  defaultConfig {
+    applicationId "com.evaluers.evalue"
+    minSdk 24            // Android 7.0+
+    targetSdk 34
+    versionCode 1
+    versionName "1.0"
+  }
+
+  // The whole web app is copied into the APK as assets/evalue/ at build time.
+  // (Paths are relative to this module dir, hence the ../../ climb to the repo
+  // root.) MainActivity loads file:///android_asset/evalue/index.html.
+  sourceSets {
+    main {
+      assets.srcDirs = [file('../../evalue_mobile')]
+    }
+  }
+
+  buildTypes {
+    release {
+      minifyEnabled false
+      // Unsigned release APK — the user installs a debug APK anyway; a real
+      // signing setup can be added later if this ever ships to others.
+      signingConfig signingConfigs.debug
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  // No dependencies — plain android.webkit WebView.
+}

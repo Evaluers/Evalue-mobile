@@ -1,0 +1,10 @@
+{
+  "name": "evalue",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Evalue — offline, encrypted freelancing & finance app (PWA + Android APK)",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "icons": "node scripts/gen-icons.mjs"
+  }
+}
