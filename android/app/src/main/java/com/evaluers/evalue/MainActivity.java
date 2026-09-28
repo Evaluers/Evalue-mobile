@@ -97,7 +97,9 @@ public class MainActivity extends Activity {
     bridge = new NativeBridge(this);
     web.addJavascriptInterface(bridge, "EvalueNative");
 
-    web.loadUrl("file:///android_asset/evalue/index.html");
+    // assets.srcDirs points at the evalue_mobile/ folder itself, so its
+    // contents (index.html, js/, css/…) sit at the asset ROOT.
+    web.loadUrl("file:///android_asset/index.html");
   }
 
   /** File-picker result → hand the chosen URI(s) back to the WebView. */
