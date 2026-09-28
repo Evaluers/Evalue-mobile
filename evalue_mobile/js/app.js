@@ -36,7 +36,28 @@ const amtOf = (e) => (typeof e === "number" ? e : num(e && e.amount));
 const noteOf = (e) => (e && typeof e === "object" ? (e.note || "") : "");
 const catTotal = (date, cat) => (DATA.data_by_date[date]?.[cat] || []).reduce((s, e) => s + amtOf(e), 0);
 const dayTotal = (date) => CATS.reduce((s, c) => s + catTotal(date, c), 0);
-function escapeHtml(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- native-APK bridges ----------
+// Inside the APK, window.EvalueNative (MainActivity.java) exists. Blob
+// downloads don't work in a file:// WebView, so exports go through the native
+// "save to Downloads" bridge instead; toasts route to native toasts too.
+const native = window.EvalueNative || null;
+function isNativeApp() { return !!native && typeof native.saveText === "function"; }
+
+// Save text content as a file: native Downloads folder in the APK, blob
+// download in the browser. Returns a description of where it went.
+function saveTextFile(name, mime, text) {
+  if (isNativeApp()) {
+    const res = native.saveText(name, mime, text);
+    if (typeof res === "string" && res.startsWith("ERR:")) throw new Error(res.slice(4));
+    return res.startsWith("downloads://") ? "Downloads" : res;
+  }
+  const blob = new Blob([text], { type: mime });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);  return "download";
+}
 
 // ---------- monthly snapshot mode ----------
 // In "Monthly" mode the dashboard reflects a single COMPLETED month exactly as
@@ -97,11 +118,16 @@ function monthlySpend(dbd) {
 }
 
 // ---------- toast ----------
-function toast(msg, ok = true) {
+function toastPage(msg, ok = true) {
   const t = $("toast");
   t.textContent = msg;
   t.className = "toast show " + (ok ? "ok" : "err");
   setTimeout(() => (t.className = "toast"), 2500);
+}
+// Every toast routes here: native toast inside the APK, in-page toast in a browser.
+function toast(msg, ok = true) {
+  if (isNativeApp()) { native.toast((ok ? "" : "⚠ ") + msg); return; }
+  toastPage(msg, ok);
 }
 
 // ---------- KPIs ----------
@@ -529,10 +555,10 @@ function exportProjectsExcel() {
     sheets.push({ name: lbl + " Log", rows: [XLS_LOG_H].concat(byMonth[mk].log.map((r) => XLS_LOG_K.map((k) => r[k] ?? ""))) });
     sheets.push({ name: lbl + " Eval", rows: [XLS_EVAL_H].concat(byMonth[mk].ev.map((a) => XLS_EVAL_K.map((k) => a[k] ?? ""))) });
   }
-  const blob = new Blob([EvalueXLSX.build(sheets)], { type: "application/vnd.ms-excel" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "Evalue_projects.xls"; a.click(); URL.revokeObjectURL(a.href);
-  toast(`Exported ${ordered.length} month${ordered.length > 1 ? "s" : ""} ✓`);
+  try {
+    saveTextFile("Evalue_projects.xls", "application/vnd.ms-excel", EvalueXLSX.build(sheets));
+    toast(`Exported ${ordered.length} month${ordered.length > 1 ? "s" : ""} ✓`);
+  } catch (err) { toast(err.message, false); }
 }
 
 // ---------- monthly snapshot picker (the side dropdown) ----------
@@ -1025,9 +1051,10 @@ function wire() {
 
 // ---------- backup ----------
 function downloadBackup() {
-  const blob = new Blob([EvalueStore.exportJSON()], { type: "application/json" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Evalue.json"; a.click(); URL.revokeObjectURL(a.href);
-  toast("Downloaded Evalue.json ✓");
+  try {
+    const where = saveTextFile("Evalue.json", "application/json", EvalueStore.exportJSON());
+    toast(where === "Downloads" ? "Saved to Downloads/Evalue.json ✓" : "Downloaded Evalue.json ✓");
+  } catch (err) { toast(err.message, false); }
 }
 function showBackupReminder() { $("backupReminder").hidden = false; }
 function hideBackupReminder() { $("backupReminder").hidden = true; }

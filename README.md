@@ -1,12 +1,29 @@
-# Evalue — offline, encrypted freelancing & finance app (PWA)
+# Evalue — offline, encrypted freelancing & finance app (PWA + Android APK)
 
 A phone-first, **fully offline** personal-finance app built around freelancing
 income. It's an installable Progressive Web App — plain HTML/CSS/JS, **no server,
 no build, no internet** once installed — and all your data is **encrypted on the
 device behind a master password**.
 
+It also ships as a **standalone Android APK** (`android/`): the same web app
+wrapped in a permission-free, network-blocked WebView. Exports save straight to
+your phone's Downloads folder and the file picker works for imports.
+
 > The full reference is
 > [`docs/Evalue_Documentation.odt`](docs/Evalue_Documentation.odt).
+
+## Get the APK
+
+Every push builds a debug APK via GitHub Actions (`.github/workflows/ci.yml`):
+
+1. Open the repo's **Actions** tab → the latest **CI** run on your branch.
+2. Download the **Evalue-debug-apk** artifact and unzip it.
+3. Copy `app-debug.apk` to your phone and install it (allow "install unknown
+   apps" for your file manager when asked).
+
+The app asks for **no permissions** and never touches the network — it's the
+bundled web app in a locked-down WebView, storing data in its own private app
+space (separate from your browser; use Data → Export/Import to move data).
 
 ## What it does
 
@@ -49,10 +66,27 @@ evalue_mobile/
 │   ├── xlsx.js            ← multi-sheet spreadsheet export (no deps)
 │   ├── seed.js            ← initial data (empty — fresh start)
 │   ├── store.js           ← encrypted localStorage data layer
-│   └── app.js             ← UI + charts + lock flow
+│   └── app.js             ← UI + charts + lock flow (+ APK native bridges)
 └── icons/                 ← app icons (192 / 512 / maskable)
-docs/                      ← Evalue_Documentation.odt + build_docs.py
+android/                   ← APK wrapper: WebView activity + bridges, no deps
+tests/                     ← Node test suite (finance engine + store E2E)
+scripts/gen-icons.mjs      ← regenerates the launcher icons
+docs/                      ← Evalue_Documentation.odt + session notes
+.github/workflows/ci.yml   ← tests + APK artifact on every push
 ```
+
+## Tests
+
+Zero-dependency (Node's built-in runner):
+
+```bash
+npm test        # node --test "tests/**/*.test.mjs"
+```
+nThe engine tests are pure math; the store tests run the **real** `store.js` +
+`crypto.js` inside a VM sandbox with in-memory localStorage — encryption,
+persistence and CRUD are exercised for real, and nothing is ever written to
+disk. Seed data (`tests/helpers/seed.js`) is a deterministic, realistic
+stipend-month dataset generated only for the tests and dropped when they end.
 
 ## Run / install
 
@@ -67,11 +101,23 @@ password on first open and unlock with it each time.
 > Pages needs a **public** repo to publish on the free plan — you can switch it
 > private again after installing (the app is already cached on the phone).
 
-**Local test:**
+**Local test (PWA in a browser):**
 ```bash
 cd evalue_mobile
 python3 -m http.server 8099   # then open http://localhost:8099
 ```
+
+## Building the APK locally
+
+Requires JDK 17 + the Android SDK; no Gradle wrapper is committed.
+
+```bash
+cd android
+gradle assembleDebug          # output: app/build/outputs/apk/debug/app-debug.apk
+```
+
+CI does exactly this (with `gradle/actions/setup-gradle`) and uploads the APK
+as an artifact on every push.
 
 ## Backups & safety
 

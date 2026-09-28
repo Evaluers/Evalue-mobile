@@ -15,3 +15,14 @@ venv/
 
 # Ignore Playwright / browser-automation test output (local only)
 .playwright-mcp/
+
+# Node
+node_modules/
+
+# Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
