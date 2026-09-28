@@ -16,7 +16,6 @@ const CUR_MONTH = EvalueStore.monthOf(TODAY);   // MM/YYYY
 
 let DATA = { data_by_date: {}, monthly_allotment: {}, saved_section: {}, earnings: { projects: [], nextId: 1 }, settings: { emergencyCap: 50000, emergencyStart: 0 } };
 let selectedCat = "Food";
-let addMode = "expense";
 let currentProjectId = null;
 let selectedMonth = null;   // "MM/YYYY" when a completed month is picked in Monthly mode
 let _rescueAck = "";        // de-dupes the emergency-rescue popup (one pop per distinct breach)
@@ -448,7 +447,7 @@ function openDay(date) {
   currentDay = date;
   $("dayTitle").textContent = longDate(date);
   renderDayEntries();
-  switchView("expday", "add");
+  switchView("expday", "expenses");
 }
 
 function renderDayEntries() {
@@ -601,17 +600,7 @@ function render() {
   $("exportArea").value = EvalueStore.exportJSON();
 }
 
-// ================================================================ EARNINGS UI
-function setAddMode(m) {
-  addMode = m;
-  $("add-earned-panel").hidden = m !== "earned";
-  $("add-expense-panel").hidden = m !== "expense";
-  $("add-budget-panel").hidden = m !== "budget";
-  document.querySelectorAll("#addToggle button").forEach((b) => b.classList.toggle("on", b.dataset.add === m));
-  if (m === "earned") renderProjects();
-  else if (m === "expense") renderDayList();
-  else if (m === "budget") renderBudgetPanel();
-}
+// Each top-level section refreshes itself when navigated to (see switchView).
 
 // project status = rollup of its task statuses (worst-first: not "done" until all Received)
 const PROJ_STATUS = {
@@ -765,7 +754,7 @@ function openProject(id) {
   $("projTitle").textContent = pr.name;
   renderLogGrid(pr);
   renderAllocGrid(pr);
-  switchView("project", "add");
+  switchView("project", "projects");
 }
 
 function renderLogGrid(pr) {
@@ -812,7 +801,11 @@ function switchView(name, nav) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   $("view-" + name).classList.add("active");
   document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === nav));
+  // every section refreshes itself on entry
   if (name === "dash") render();          // always recompute the dashboard when opened
+  else if (name === "expenses") renderDayList();
+  else if (name === "projects") { renderEarnings(); renderProjects(); }
+  else if (name === "income") renderBudgetPanel();
   else if (name === "data") renderDataPanel();   // refresh export + live emergency balance
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -824,10 +817,6 @@ function wire() {
 
   document.querySelectorAll(".nav button").forEach((b) =>
     b.addEventListener("click", () => switchView(b.dataset.view)));
-
-  // add-tab Expense / Earned toggle
-  document.querySelectorAll("#addToggle button").forEach((b) =>
-    b.addEventListener("click", () => setAddMode(b.dataset.add)));
 
   // category segmented control
   document.querySelectorAll("#catSeg button").forEach((b) =>
@@ -874,7 +863,7 @@ function wire() {
     const item = e.target.closest(".day-item"); if (!item) return;
     openDay(item.dataset.day);
   });
-  $("dayBack").addEventListener("click", () => { switchView("add"); setAddMode("expense"); });
+  $("dayBack").addEventListener("click", () => switchView("expenses"));
 
   // delete the whole day (not just one category entry)
   $("dayDelete").addEventListener("click", () => {
@@ -886,7 +875,7 @@ function wire() {
     if (!confirm(msg)) return;
     EvalueStore.deleteDay(currentDay);
     toast("Day deleted ✓");
-    switchView("add"); setAddMode("expense");
+    switchView("expenses");
   });
 
   // delete an expense from the open day
@@ -930,7 +919,7 @@ function wire() {
     $("projSortDir").textContent = projSortDir === "asc" ? "↑ Asc" : "↓ Desc";
     renderProjects();
   });
-  $("projBack").addEventListener("click", () => { switchView("add"); setAddMode("earned"); });
+  $("projBack").addEventListener("click", () => switchView("projects"));
   // inline-edit the project name: tap the title (or ✏️) and type. Enter or tapping
   // away saves; Esc cancels. Nothing changes unless you actually edit it.
   let _origTitle = "";
@@ -963,7 +952,7 @@ function wire() {
     const pr = EvalueStore.getProject(currentProjectId); if (!pr) return;
     if (!confirm(`Delete project “${pr.name}” and all its rows? This cannot be undone.`)) return;
     EvalueStore.deleteProject(currentProjectId); toast("Project deleted");
-    switchView("add"); setAddMode("earned"); renderEarnings();
+    switchView("projects"); renderEarnings();
   });
   $("addLogBtn").addEventListener("click", () => {
     const pr = EvalueStore.addLogRow(currentProjectId);
@@ -1077,8 +1066,7 @@ function enterApp() {
   const st = EvalueStore.getSettings();
   $("setEmerCap").value = st.emergencyCap;
   $("setEmerStart").value = st.emergencyStart;
-  setAddMode("earned");   // freelancing is the primary entry — earnings drive the budget
-  render();
+  render();   // boot onto the dashboard overview (view-dash is active in the HTML)
 }
 function wireLock() {
   $("setupForm").addEventListener("submit", async (e) => {

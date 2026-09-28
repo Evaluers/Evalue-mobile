@@ -65,20 +65,45 @@
   </header>
 
   <main>
-    <!-- ============ DASHBOARD ============ -->
+    <!-- ============ DASHBOARD (overview) ============ -->
     <section class="view active" id="view-dash">
       <div class="kpis" id="kpis"></div>
-
-      <div class="card earn-card" id="earnCard" hidden>
-        <h3>💼 Freelance earnings</h3>
-        <p class="hint">Across all projects — your share after bonus, split for tax / personal / invest.</p>
-        <div class="mini-kpis" id="earnKpis"></div>
-      </div>
 
       <div class="card pools-card" id="poolsCard" hidden>
         <h3>🎯 Budget &amp; pools — <span id="poolsMonth"></span></h3>
         <p class="hint">Budget = 25% of the Personal <b>received this month</b>, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45. Buffer auto-covers overspend. Emergency fills to its cap; the rest spills to Investment.</p>
         <div id="poolsBody"></div>
+      </div>
+
+      <div class="card">
+        <h3>Net position by month</h3>
+        <p class="hint">Money available (budget + buffer) minus what you spent, per month — green = kept, red = overspent.</p>
+        <div class="chart-wrap short"><canvas id="savingsChart"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ============ EXPENSES (day list + spending charts) ============ -->
+    <section class="view" id="view-expenses">
+      <div class="card">
+        <div class="row-between">
+          <div><h3>📅 Daily expenses</h3><p class="hint">Tap a day to add or review its spends, or “+ New” to log one for any date.</p></div>
+          <button class="btn slim" id="newExpenseBtn">+ New</button>
+        </div>
+        <div class="sort-bar">
+          <span class="muted">Sort</span>
+          <select class="inp" id="expSort">
+            <option value="date">Date</option>
+            <option value="amount">Amount</option>
+          </select>
+          <button class="btn slim ghost" id="expSortDir">↓ Desc</button>
+        </div>
+        <div class="sort-bar">
+          <span class="muted">Month</span>
+          <select class="inp" id="expMonthFilter">
+            <option value="all">All months</option>
+          </select>
+        </div>
+        <div id="dayList"></div>
       </div>
 
       <div class="card">
@@ -100,12 +125,6 @@
       </div>
 
       <div class="card">
-        <h3>Net position by month</h3>
-        <p class="hint">Money available (budget + buffer) minus what you spent, per month — green = kept, red = overspent.</p>
-        <div class="chart-wrap short"><canvas id="savingsChart"></canvas></div>
-      </div>
-
-      <div class="card">
         <h3>Budget vs actual</h3>
         <p class="hint">Monthly allotment vs what you actually spent.</p>
         <div class="chart-wrap short"><canvas id="budgetChart"></canvas></div>
@@ -115,105 +134,6 @@
         <h3>Spend by month &amp; category</h3>
         <p class="hint">Stacked monthly totals.</p>
         <div class="chart-wrap short"><canvas id="stackChart"></canvas></div>
-      </div>
-    </section>
-
-    <!-- ============ ADD ============ -->
-    <section class="view" id="view-add">
-      <div class="seg add-toggle three" id="addToggle">
-        <button type="button" data-add="earned" class="on">➕ Earned</button>
-        <button type="button" data-add="expense">➖ Expense</button>
-        <button type="button" data-add="budget">🎯 Budget</button>
-      </div>
-
-      <!-- ---- EARNED panel: project folders ---- -->
-      <div id="add-earned-panel">
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <h3>📁 Projects</h3>
-              <p class="hint">Each folder holds a work log + an auto-filled allocation sheet.</p>
-            </div>
-            <button class="btn slim" id="newProjectBtn">+ New</button>
-          </div>
-          <div class="sort-bar">
-            <span class="muted">Sort</span>
-            <select class="inp" id="projSort">
-              <option value="date">Date</option>
-              <option value="duration">Duration</option>
-              <option value="amount">Amount</option>
-              <option value="month">Month</option>
-            </select>
-            <button class="btn slim ghost" id="projSortDir">↓ Desc</button>
-          </div>
-          <div class="sort-bar">
-            <span class="muted">Status</span>
-            <select class="inp" id="projFilter">
-              <option value="all">All</option>
-              <option value="Received">Received</option>
-              <option value="Pending">Pending</option>
-              <option value="Under Processing">Under Processing</option>
-            </select>
-          </div>
-          <div id="projectList"></div>
-        </div>
-      </div>
-
-      <!-- ---- EXPENSE panel: day list (today on top) ---- -->
-      <div id="add-expense-panel" hidden>
-        <div class="card">
-          <div class="row-between">
-            <div><h3>📅 Daily expenses</h3><p class="hint">Tap a day to add or review its spends, or “+ New” to log one for any date.</p></div>
-            <button class="btn slim" id="newExpenseBtn">+ New</button>
-          </div>
-          <div class="sort-bar">
-            <span class="muted">Sort</span>
-            <select class="inp" id="expSort">
-              <option value="date">Date</option>
-              <option value="amount">Amount</option>
-            </select>
-            <button class="btn slim ghost" id="expSortDir">↓ Desc</button>
-          </div>
-          <div class="sort-bar">
-            <span class="muted">Month</span>
-            <select class="inp" id="expMonthFilter">
-              <option value="all">All months</option>
-            </select>
-          </div>
-          <div id="dayList"></div>
-        </div>
-      </div>
-
-      <!-- ---- BUDGET panel: auto box + manual override ---- -->
-      <div id="add-budget-panel" hidden>
-        <div class="card pools-card">
-          <h3>This month's budget — <span id="budgetBoxMonth"></span></h3>
-          <p class="hint">Auto-computed from payments <b>received this month</b> (25% of the Personal, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45). Updates by itself as payments arrive.</p>
-          <div id="budgetBox"></div>
-        </div>
-        <div class="card">
-          <h3>Manually set budget</h3>
-          <p class="hint">Override the auto caps for a month. Use “Back to auto” to remove the override.</p>
-          <form id="budgetForm" class="fields">
-            <label class="fld">Month
-              <input type="text" id="budMonth" inputmode="numeric" placeholder="MM/YYYY" required />
-            </label>
-            <label class="fld">Food (₹)<input type="number" id="budFood" min="0" placeholder="0" /></label>
-            <label class="fld">Travel (₹)<input type="number" id="budTravel" min="0" placeholder="0" /></label>
-            <label class="fld">Extra (₹)<input type="number" id="budExtra" min="0" placeholder="0" /></label>
-            <div class="btn-row">
-              <button class="btn" type="submit">Save override</button>
-              <button class="btn ghost" type="button" id="budgetClearBtn">Back to auto</button>
-            </div>
-          </form>
-        </div>
-        <div class="card">
-          <h3>📝 Month notes — <span id="noteMonth"></span></h3>
-          <p class="hint">Your own notes for this month, plus an <b>automatic log</b> of every budget rebalance (saved with your data).</p>
-          <textarea id="monthNote" placeholder="Write anything about this month…"></textarea>
-          <div class="btn-row"><button class="btn" id="monthNoteSave">Save note</button></div>
-          <div id="monthAutoLog"></div>
-        </div>
       </div>
     </section>
 
@@ -251,6 +171,45 @@
       </div>
     </section>
 
+    <!-- ============ PROJECTS (freelance work) ============ -->
+    <section class="view" id="view-projects">
+      <div class="card earn-card" id="earnCard" hidden>
+        <h3>💼 Freelance earnings</h3>
+        <p class="hint">Across all projects — your share after bonus, split for tax / personal / invest.</p>
+        <div class="mini-kpis" id="earnKpis"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3>📁 Projects</h3>
+            <p class="hint">Each folder holds a work log + an auto-filled allocation sheet.</p>
+          </div>
+          <button class="btn slim" id="newProjectBtn">+ New</button>
+        </div>
+        <div class="sort-bar">
+          <span class="muted">Sort</span>
+          <select class="inp" id="projSort">
+            <option value="date">Date</option>
+            <option value="duration">Duration</option>
+            <option value="amount">Amount</option>
+            <option value="month">Month</option>
+          </select>
+          <button class="btn slim ghost" id="projSortDir">↓ Desc</button>
+        </div>
+        <div class="sort-bar">
+          <span class="muted">Status</span>
+          <select class="inp" id="projFilter">
+            <option value="all">All</option>
+            <option value="Received">Received</option>
+            <option value="Pending">Pending</option>
+            <option value="Under Processing">Under Processing</option>
+          </select>
+        </div>
+        <div id="projectList"></div>
+      </div>
+    </section>
+
     <!-- ============ PROJECT DETAIL ============ -->
     <section class="view" id="view-project">
       <div class="proj-head">
@@ -277,7 +236,41 @@
       </div>
     </section>
 
-    <!-- ============ DATA / SYNC ============ -->
+    <!-- ============ INCOME (stipend + budgets) ============ -->
+    <section class="view" id="view-income">
+      <!-- Income sources card is added in the next step (stipend tracking). -->
+
+      <div class="card pools-card">
+        <h3>This month's budget — <span id="budgetBoxMonth"></span></h3>
+        <p class="hint">Auto-computed from payments <b>received this month</b> (25% of the Personal, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45). Updates by itself as payments arrive.</p>
+        <div id="budgetBox"></div>
+      </div>
+      <div class="card">
+        <h3>Manually set budget</h3>
+        <p class="hint">Override the auto caps for a month. Use “Back to auto” to remove the override.</p>
+        <form id="budgetForm" class="fields">
+          <label class="fld">Month
+            <input type="text" id="budMonth" inputmode="numeric" placeholder="MM/YYYY" required />
+          </label>
+          <label class="fld">Food (₹)<input type="number" id="budFood" min="0" placeholder="0" /></label>
+          <label class="fld">Travel (₹)<input type="number" id="budTravel" min="0" placeholder="0" /></label>
+          <label class="fld">Extra (₹)<input type="number" id="budExtra" min="0" placeholder="0" /></label>
+          <div class="btn-row">
+            <button class="btn" type="submit">Save override</button>
+            <button class="btn ghost" type="button" id="budgetClearBtn">Back to auto</button>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <h3>📝 Month notes — <span id="noteMonth"></span></h3>
+        <p class="hint">Your own notes for this month, plus an <b>automatic log</b> of every budget rebalance (saved with your data).</p>
+        <textarea id="monthNote" placeholder="Write anything about this month…"></textarea>
+        <div class="btn-row"><button class="btn" id="monthNoteSave">Save note</button></div>
+        <div id="monthAutoLog"></div>
+      </div>
+    </section>
+
+    <!-- ============ DATA / BACKUP ============ -->
     <section class="view" id="view-data">
       <p class="install-hint">
         💡 <b>Install me:</b> in your browser menu choose <b>“Add to Home screen”</b> /
@@ -346,8 +339,10 @@
 
   <!-- bottom nav -->
   <nav class="nav">
-    <button data-view="dash" class="on"><span class="ic">📊</span>Dashboard</button>
-    <button data-view="add"><span class="ic">➕</span>Add</button>
+    <button data-view="dash" class="on"><span class="ic">📊</span>Home</button>
+    <button data-view="expenses"><span class="ic">➖</span>Expenses</button>
+    <button data-view="projects"><span class="ic">💼</span>Projects</button>
+    <button data-view="income"><span class="ic">💰</span>Income</button>
     <button data-view="data"><span class="ic">🗂️</span>Data</button>
   </nav>
 
