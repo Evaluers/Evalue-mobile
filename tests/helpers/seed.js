@@ -48,14 +48,29 @@ function generateSeed(finance, opts = {}) {
     month_notes: {},
     settings: { emergencyCap: 50000, emergencyStart },
     // The freelance module is dormant — the user is on a stipend now — so no
-    // projects exist and all money enters via saved_section (a manual income
-    // entry the finance engine treats as the month's fund).
+    // projects exist and money enters via a recurring income source that lands
+    // on the 1st of each seeded month.
     earnings: { projects: [], nextId: 1 },
+    income_sources: [],
+    income_next_id: 1,
   };
 
   // Monthly budget the user set manually for each seeded month (a realistic
   // split of a 25k stipend: 6k Food / 3k Travel / 5k Extra = 14k budget).
   const budgets = { Food: 6000, Travel: 3000, Extra: 5000 };
+
+  // The stipend itself: a monthly income source landing on the 1st.
+  const stipendSource = {
+    id: 1,
+    name: "College stipend",
+    amount: stipend,
+    freq: { kind: "monthly", every: 1, on: 1, weekday: 1, anchor: "" },
+    active: true,
+    color: "var(--good)",
+    note: "test seed",
+    created: dmy(1, monthKeys[0].split("/")[0], monthKeys[0].split("/")[1]),
+  };
+  data.income_sources.push(stipendSource);
 
   const rng = mulberry32(0xE6A1E);           // deterministic "randomness"
   let expenseSeq = 0;                        // per-call: entries created by THIS seed
@@ -63,8 +78,6 @@ function generateSeed(finance, opts = {}) {
   monthKeys.forEach((mk, mi) => {
     const [mm, yy] = mk.split("/").map(Number);
     data.monthly_allotment[mk] = { ...budgets };
-    // stipend arrives on the 1st; saved as the month's manual fund
-    data.saved_section[mk] = stipend;
 
     // Daily expenses across the month — heavier on weekends, a big "rent-like"
     // Extra spike mid-month, small Food items most days.
@@ -122,6 +135,7 @@ function generateSeed(finance, opts = {}) {
     stipend,
     budgets,
     budgetTotal,
+    stipend,
     monthSpends,
     // All seeded months keep the manual caps; every month's spend should stay
     // under its budget total (≈3.9k Food+Travel + 3.5k bill + slop < 14k).
@@ -130,7 +144,7 @@ function generateSeed(finance, opts = {}) {
     expenseEntries: expenseSeq,
   };
 
-  return { data, months: monthKeys, currentMonth: monthKeys[monthKeys.length - 1], expected };
+  return { data, months: monthKeys, currentMonth: monthKeys[monthKeys.length - 1], stipendSource, expected };
 }
 
 /** Deterministic PRNG so the seed is identical on every machine/CI run. */

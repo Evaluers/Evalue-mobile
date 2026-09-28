@@ -7,7 +7,9 @@
  *   localStorage["evalue_data"] -> {
  *       data_by_date,      // expenses  (same schema as desktop Evalue.json)
  *       monthly_allotment, // budgets
- *       saved_section,     // committed monthly savings
+ *       saved_section,     // committed monthly savings (legacy desktop field)
+ *       income_sources,    // recurring income streams (stipend, salary, …)
+ *       month_notes,       // { "MM/YYYY": { manual, auto: [ {date, sig, text} ] } }
  *       earnings: {        // freelancing module
  *         projects: [ {
  *           id, name, created,
@@ -19,7 +21,7 @@
  *   }
  *
  * The data_by_date / allotment / saved_section parts stay 1:1 with the desktop
- * Evalue.json. The earnings part is new and phone-side.
+ * Evalue.json. The earnings + income_sources parts are phone-side.
  */
 "use strict";
 
@@ -29,10 +31,176 @@ const EvalueStore = (function () {
   const CATS = ["Food", "Travel", "Extra"];
   const STATUSES = ["Received", "Pending", "Under Processing"];
   const TAX_RATE = 0.30, PERSONAL_RATE = 0.20, INVEST_RATE = 0.50;
+  // Income frequency kinds — the schedule model is open: add a kind here and
+  // a case in incomesBetween() and the whole app picks it up.
+  const INCOME_FREQS = ["monthly", "weekly", "fortnightly", "once", "custom_days"];
 
   let _data = null;
   let _aesKey = null;                 // in memory only; forgotten on lock / close
   let _persistChain = Promise.resolve();
+
+  // ----------------------------------------------- income sources (modular)
+  // Each source is a self-contained schedule. incomesBetween(a, b) resolves
+  // every active source into concrete {date, amount} landings the app can
+  // render, budget with, or export. Adding a new frequency kind = one case here.
+  const DAY_MS = 86400000;
+  function _clampDay(y, m0, day) {           // m0 = 0-based month
+    const dim = new Date(y, m0 + 1, 0).getDate();
+    return Math.min(Math.max(1, day | 0), dim);
+  }
+  function _parseDMY(s) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || "");
+    return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
+  }
+  function _dmy(dt) {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(dt.getDate())}/${p(dt.getMonth() + 1)}/${dt.getFullYear()}`;
+  }
+
+  /** Occurrences of source `s` with from < d <= to (inclusive `to`). */
+  function incomesBetween(s, from, to) {
+    if (!s || s.active === false || !(num(s.amount) > 0)) return [];
+    const end = _parseDMY(to); if (!end) return [];
+    const start = _parseDMY(from) || new Date(1970, 0, 1);
+    const f = s.freq || {};
+    const out = [];
+    const push = (dt) => {
+      if (dt && dt > start && dt <= end) out.push({ date: _dmy(dt), amount: round2(num(s.amount)) });
+      return out.length < 400;             // safety valve for absurd schedules
+    };
+
+    switch (f.kind) {
+      case "monthly": {
+        const every = Math.max(1, f.every | 0 || 1);
+        // walk months from the source's creation month up to `end`; occurrences
+        // before the source existed are never generated
+        const created = _parseDMY(s.created) || end;
+        for (let dt = new Date(created.getFullYear(), created.getMonth(), 1), guard = 0; guard < 1200; guard++, dt.setMonth(dt.getMonth() + 1)) {
+          const y = dt.getFullYear(), m0 = dt.getMonth();
+          if ((m0 + y * 12 - (created.getFullYear() * 12 + created.getMonth())) % every !== 0) continue;
+          const occ = new Date(y, m0, _clampDay(y, m0, f.on || 1));
+          if (occ < created) continue;       // e.g. created 28th, "on the 1st" -> first is next month
+          if (!push(occ)) break;
+        }
+        break;
+      }
+      case "weekly": {
+        const every = Math.max(1, f.every | 0 || 1), wd = f.weekday | 0;
+        const created = _parseDMY(s.created) || end;
+        let dt = new Date(created);
+        dt.setDate(dt.getDate() + ((wd - dt.getDay() + 7) % 7));   // first matching weekday
+        for (let guard = 0; guard < 520; guard++, dt.setDate(dt.getDate() + 7 * every)) {
+          if (!push(new Date(dt))) break;
+        }
+        break;
+      }
+      case "fortnightly": {
+        const anchor = _parseDMY(f.anchor) || _parseDMY(s.created) || end;
+        let dt = new Date(anchor);
+        for (let guard = 0; guard < 520; guard++, dt.setDate(dt.getDate() + 14)) {
+          if (!push(new Date(dt))) break;
+        }
+        break;
+      }
+      case "once": {
+        push(_parseDMY(f.on) || _parseDMY(s.created));
+        break;
+      }
+      case "custom_days": {
+        const every = Math.max(1, f.every | 0 || 1);
+        const anchor = _parseDMY(f.anchor) || _parseDMY(s.created) || end;
+        let dt = new Date(anchor);
+        for (let guard = 0; guard < 4000; guard++, dt.setDate(dt.getDate() + every)) {
+          if (!push(new Date(dt))) break;
+        }
+        break;
+      }
+      default: break;                      // unknown kind -> contributes nothing
+    }
+    // chronological sort (DD/MM/YYYY strings compare wrong lexicographically)
+    return out.sort((a, b) => (_parseDMY(a.date) || 0) - (_parseDMY(b.date) || 0));
+  }
+
+  /** Next landing of a source strictly after `from` ("DD/MM/YYYY"), or null. */
+  function nextIncomeOn(s, from) {
+    const horizon = _dmy(new Date(Date.now() + 370 * DAY_MS));
+    const hits = incomesBetween(s, from, horizon);
+    return hits.length ? hits[0] : null;
+  }
+
+  function _normaliseIncome(s) {
+    const f = (s && typeof s.freq === "object") ? s.freq : {};
+    return {
+      id: s && typeof s.id === "number" ? s.id : 0,
+      name: String((s && s.name) || "Income").trim() || "Income",
+      amount: num(s && s.amount),
+      freq: {
+        kind: INCOME_FREQS.includes(f.kind) ? f.kind : "monthly",
+        every: num(f.every) || 1,
+        on: num(f.on) || 1,
+        weekday: num(f.weekday) || 0,
+        anchor: typeof f.anchor === "string" ? f.anchor : "",
+      },
+      active: s ? s.active !== false : true,
+      color: String((s && s.color) || "var(--good)"),
+      note: String((s && s.note) || ""),
+      created: (s && typeof s.created === "string" && /^\d{2}\/\d{2}\/\d{4}$/.test(s.created)) ? s.created : today(),
+    };
+  }
+
+  function listIncomes() { return getData().income_sources; }
+  function getIncome(id) { return getData().income_sources.find((s) => s.id === id) || null; }
+
+  /**
+   * Create/edit an income source. Pass id=0 (or omit) to create. The schedule
+   * object is validated per kind, so new kinds only need validation here.
+   */
+  function saveIncome(src) {
+    src = src || {};
+    const name = String(src.name || "").trim();
+    if (!name) throw new Error("Give the income a name.");
+    if (!(num(src.amount) > 0)) throw new Error("Amount must be greater than zero.");
+    const freq = src.freq || {};
+    const kind = INCOME_FREQS.includes(freq.kind) ? freq.kind : "monthly";
+    if (kind === "once" && !_validDate(String(freq.on || "")))
+      throw new Error("One-time income needs a real date (DD/MM/YYYY).");
+    if (kind === "monthly" && !(num(freq.on) >= 1 && num(freq.on) <= 31))
+      throw new Error("Monthly income needs a day of month between 1 and 31.");
+    let s = getIncome(src.id);
+    if (!s) {
+      s = { id: getData().income_next_id++ };
+      getData().income_sources.push(s);
+    }
+    Object.assign(s, _normaliseIncome({
+      ...s,
+      name,
+      amount: num(src.amount),
+      freq: { kind, every: freq.every, on: freq.on, weekday: freq.weekday, anchor: freq.anchor },
+      active: src.active !== false,
+      color: src.color,
+      note: src.note,
+      created: s.created || today(),
+    }));
+    _persist();
+    return s;
+  }
+
+  function setIncomeActive(id, active) {
+    const s = getIncome(id);
+    if (!s) throw new Error("Income source not found.");
+    s.active = !!active;
+    _persist();
+    return s;
+  }
+
+  function deleteIncome(id) {
+    const e = getData();
+    const i = e.income_sources.findIndex((s) => s.id === id);
+    if (i < 0) throw new Error("Income source not found.");
+    e.income_sources.splice(i, 1);
+    _persist();
+    return e;
+  }
 
   // ------------------------------------------------------------------ dates
   function today() {
@@ -127,6 +295,11 @@ const EvalueStore = (function () {
     d.settings = d.settings || {};
     if (typeof d.settings.emergencyCap !== "number") d.settings.emergencyCap = 50000;
     if (typeof d.settings.emergencyStart !== "number") d.settings.emergencyStart = 0;
+    // income sources (recurring streams)
+    if (!Array.isArray(d.income_sources)) d.income_sources = [];
+    if (typeof d.income_next_id !== "number")
+      d.income_next_id = d.income_sources.reduce((m, s) => Math.max(m, s.id || 0), 0) + 1;
+    d.income_sources = d.income_sources.map(_normaliseIncome);
     // earnings module
     d.earnings = d.earnings || {};
     if (!Array.isArray(d.earnings.projects)) d.earnings.projects = [];
@@ -438,6 +611,16 @@ const EvalueStore = (function () {
       Object.assign(_data.monthly_allotment, incoming.monthly_allotment);
       Object.assign(_data.saved_section, incoming.saved_section);
       Object.assign(_data.month_notes, incoming.month_notes);
+      // merge income sources by (name+kind), incoming wins on conflict
+      for (const is of incoming.income_sources || []) {
+        const twin = _data.income_sources.find(
+          (s) => s.name.toLowerCase() === is.name.toLowerCase() && s.freq.kind === is.freq.kind);
+        if (twin) Object.assign(twin, is, { id: twin.id });
+        else {
+          is.id = _data.income_next_id++;
+          _data.income_sources.push(_normaliseIncome(is));
+        }
+      }
       // merge projects by name (incoming wins)
       const byName = {};
       _data.earnings.projects.forEach((p) => (byName[p.name.toLowerCase()] = p));
@@ -462,7 +645,7 @@ const EvalueStore = (function () {
   function wipe() { _data = _normalise({}); _persist(); return _data; }   // keeps the password
 
   return {
-    CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE,
+    CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE, INCOME_FREQS,
     today, monthOf, num, round2,
     // lock / encryption
     isInitialised, isUnlocked, createMaster, unlock, lock, factoryReset,
@@ -470,6 +653,9 @@ const EvalueStore = (function () {
     addExpense, deleteExpense, deleteDay, setAllotment, setSaved,
     getMonthNotes, setMonthNote, addMonthAutoLog,
     getSettings, setSetting,
+    // income sources
+    listIncomes, getIncome, saveIncome, setIncomeActive, deleteIncome,
+    incomesBetween, nextIncomeOn,
     // earnings
     listProjects, getProject, createProject, renameProject, deleteProject,
     addLogRow, updateLogCell, deleteLogRow,

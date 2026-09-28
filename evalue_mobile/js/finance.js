@@ -54,8 +54,10 @@
    * @param {object} data       full Evalue data (data_by_date + earnings)
    * @param {object} settings   { emergencyCap, emergencyStart, split..., ...Pct }
    * @param {string} currentMonth  "MM/YYYY" — months before it are "completed"
+   * @param {object} [store]    optional store handle (listIncomes/incomesBetween)
+   *                            — when present, recurring income sources fund months
    */
-  function compute(data, settings, currentMonth) {
+  function compute(data, settings, currentMonth, store) {
     settings = Object.assign({}, DEFAULTS, settings || {});
     data = data || {};
     const projects = (data.earnings && data.earnings.projects) || [];
@@ -87,6 +89,28 @@
       for (const c of CATS) for (const e of (dbd[date][c] || [])) spendM[mk][c] += amt(e);
     }
 
+    // 2b) Recurring income sources: resolve every active source into concrete
+    //     landings and treat them as the month's income fund. This is how a
+    //     stipend/salary feeds the pools — projects are additive on top.
+    const incomeM = {};                       // "MM/YYYY" -> [{id,name,amount,date}]
+    if (store && typeof store.listIncomes === "function") {
+      const horizon = Object.keys(spendM).concat(Object.keys(personalM));
+      let maxMk = currentMonth || "";
+      for (const mk of horizon) if (cmpMonth(mk, maxMk) > 0) maxMk = mk;
+      // resolve income up to the LAST DAY of the furthest month in play
+      let endDMY = "";
+      if (maxMk) {
+        const [mm, yy] = maxMk.split("/").map(Number);
+        endDMY = `${String(new Date(yy, mm, 0).getDate()).padStart(2, "0")}/${pad(mm)}/${yy}`;
+      }
+      for (const s of store.listIncomes()) {
+        for (const hit of store.incomesBetween(s, "", endDMY)) {
+          const mk = monthOf(hit.date); if (!mk) continue;
+          (incomeM[mk] = incomeM[mk] || []).push({ id: s.id, name: s.name, amount: hit.amount, date: hit.date });
+        }
+      }
+    }
+
     // 3) Build the chronological month list (received months, spend months, current)
     const set = new Set([...Object.keys(personalM), ...Object.keys(spendM)]);
     if (currentMonth) set.add(currentMonth);
@@ -102,7 +126,9 @@
 
     const perMonth = [];
     for (const M of months) {
-      const fund = personalM[M] || 0;                       // funded by THIS month's received Personal
+      const incomeEntries = incomeM[M] || [];
+      const incomeTotal = incomeEntries.reduce((s, e) => s + e.amount, 0);
+      const fund = (personalM[M] || 0) + incomeTotal;      // sources + freelance Personal
       const autoPool = fund * settings.budgetPct;
       // manual override: if monthly_allotment[M] is set (non-zero), it replaces the auto caps
       const man = (data.monthly_allotment || {})[M];
@@ -199,6 +225,7 @@
 
       perMonth.push({
         month: M, fund: r2(fund), budgetPool: r2(budgetPool),
+        incomeTotal: r2(incomeTotal), income: incomeEntries,
         caps: { Food: r2(caps.Food), Travel: r2(caps.Travel), Extra: r2(caps.Extra) },
         spend: { Food: r2(spend.Food), Travel: r2(spend.Travel), Extra: r2(spend.Extra) },
         over: { Food: r2(over.Food), Travel: r2(over.Travel), Extra: r2(over.Extra) },
@@ -229,6 +256,7 @@
       investTotal: r2(investTotal), taxTotal: r2(taxTotal),
       carryDebt: r2(carryDebt),
       personalByMonth: personalM, receivedByMonth: receivedM,
+      incomeByMonth: incomeM,
     };
   }
 
