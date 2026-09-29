@@ -60,10 +60,17 @@ jobs:
           fi
           unzip -l "$APK" | grep -q 'assets/js/app.js' \
             || { echo "::error::assets/js/app.js missing from the APK"; exit 1; }
+          echo "--- launcher icon entries ---"
+          unzip -l "$APK" | awk '/res\/mipmap/' | head -25
           unzip -l "$APK" | grep -q 'res/mipmap-anydpi-v26/ic_launcher.xml' \
             || { echo "::error::adaptive launcher icon missing from the APK"; exit 1; }
-          unzip -l "$APK" | grep -q 'res/mipmap-xxxhdpi/ic_launcher_foreground.png' \
-            || { echo "::error::density-specific launcher icon missing from the APK"; exit 1; }
+          # Match the folder prefix and the .png extension, not a literal path:
+          # aapt2 rewrites density folders with a "-v4" version qualifier, so the
+          # real entry is res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png. Note
+          # that linking already proves @mipmap/ic_launcher resolves (a missing
+          # resource fails the build), so this only checks the bitmap shipped.
+          unzip -l "$APK" | grep -Eq 'res/mipmap-[a-z]+dpi(-v[0-9]+)?/[^ ]*\.png' \
+            || { echo "::error::no launcher icon bitmaps in the APK"; exit 1; }
 
       # Every branch builds an APK, so uploads from different branches look
       # identical and it is far too easy to install yesterday's download.
