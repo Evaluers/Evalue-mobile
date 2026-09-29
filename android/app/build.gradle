@@ -12,11 +12,16 @@ android {
     targetSdk 34
     versionCode 2
     versionName "1.1"
+
+    // Keep the generated APK name stable; CI renames the file with the version
+    // and commit so two branches can never produce a look-alike artifact.
   }
 
-  // The whole web app is copied into the APK as assets/evalue/ at build time.
-  // (Paths are relative to this module dir, hence the ../../ climb to the repo
-  // root.) MainActivity loads file:///android_asset/evalue/index.html.
+  // Mapping evalue_mobile/ onto the asset root means the *contents* of that
+  // folder become assets/: evalue_mobile/index.html → assets/index.html.
+  // MainActivity deliberately probes for the entry page at runtime instead of
+  // trusting this path, so a change here degrades safely rather than blanking
+  // the app.
   sourceSets {
     main {
       assets.srcDirs = [file('../../evalue_mobile')]

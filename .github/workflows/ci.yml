@@ -40,9 +40,56 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon
 
+      # An APK that launches to a blank "can't load" screen is the single most
+      # expensive failure mode here, because it only surfaces on a real phone.
+      # Assert the two things that make the app boot: the web app really is
+      # inside the APK, and the launcher icon compiled as a real resource.
+      - name: Verify the APK really bundles the web app + icon
+        working-directory: android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          echo "--- asset entries ---"
+          unzip -l "$APK" | awk '/assets\//' | head -30
+          if unzip -l "$APK" | grep -q 'assets/index.html'; then
+            echo "entry page: assets/index.html"
+          elif unzip -l "$APK" | grep -q 'assets/evalue/index.html'; then
+            echo "entry page: assets/evalue/index.html"
+          else
+            echo "::error::no assets/index.html in the APK — the WebView would show 'can't load'"
+            exit 1
+          fi
+          unzip -l "$APK" | grep -q 'assets/js/app.js' \
+            || { echo "::error::assets/js/app.js missing from the APK"; exit 1; }
+          unzip -l "$APK" | grep -q 'res/mipmap-anydpi-v26/ic_launcher.xml' \
+            || { echo "::error::adaptive launcher icon missing from the APK"; exit 1; }
+          unzip -l "$APK" | grep -q 'res/mipmap-xxxhdpi/ic_launcher_foreground.png' \
+            || { echo "::error::density-specific launcher icon missing from the APK"; exit 1; }
+
+      # Every branch builds an APK, so uploads from different branches look
+      # identical and it is far too easy to install yesterday's download.
+      # Name the file (and the artifact) after the version and the commit.
+      - name: Tag the APK with its version + commit
+        id: stamp
+        working-directory: android
+        run: |
+          VER=$(sed -n 's/.*versionName[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle | head -1)
+          SHA=$(git rev-parse --short HEAD)
+          NAME="Evalue-${VER}-${SHA}"
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${NAME}.apk"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### APK: \`${NAME}.apk\`"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| branch | \`${GITHUB_REF_NAME}\` |"
+            echo "| version | \`${VER}\` |"
+            echo "| commit | \`$(git rev-parse HEAD)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Evalue-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.stamp.outputs.name }}
+          path: android/app/build/outputs/apk/debug/Evalue-*.apk
           if-no-files-found: error

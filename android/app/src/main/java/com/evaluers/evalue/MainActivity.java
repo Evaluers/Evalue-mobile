@@ -8,22 +8,25 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * MainActivity — the whole Evalue app is the bundled web app (assets/evalue/)
- * shown in a lockable WebView. No INTERNET permission: the app is fully
- * offline by construction.
+ * MainActivity — the whole Evalue app is the bundled web app shown in a
+ * lockable WebView. No INTERNET permission: the app is fully offline by
+ * construction.
  *
  * Native bridges exposed to JS as window.EvalueNative:
  *   - saveText(name, mime, text)  → writes a file into the public Downloads
@@ -32,14 +35,23 @@ import java.nio.charset.StandardCharsets;
  *     a WebView.
  *   - toast(msg)                  → native toast.
  *   - version()                   → bridge version string.
+ *
+ * The entry page is resolved at runtime by probing the asset tree rather than
+ * hard-coded. The web app is bundled by mapping evalue_mobile/ onto the asset
+ * root, which is easy to get subtly wrong (a wrong path fails to a blank
+ * "can't load" screen with no clue as to why), so we find index.html instead
+ * of assuming where it lives.
  */
 public class MainActivity extends Activity {
 
+  private static final String TAG = "Evalue";
   private static final int REQ_FILE_CHOOSER = 42;
 
   private WebView web;
   private NativeBridge bridge;
   private ValueCallback<Uri[]> pendingFileChooser;
+  private String entryPath = "index.html";
+  private boolean bootStamped;
 
   @SuppressLint("SetJavaScriptEnabled")
   @Override protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +71,8 @@ public class MainActivity extends Activity {
     s.setCacheMode(WebSettings.LOAD_NO_CACHE);
     s.setTextZoom(100);                    // ignore system font scaling for layout stability
 
+    entryPath = resolveEntryPath();
+
     web.setWebViewClient(new WebViewClient() {
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
         Uri u = req.getUrl();
@@ -68,10 +82,32 @@ public class MainActivity extends Activity {
         return !(scheme.equals("file") && u.getPath() != null
             && u.getPath().startsWith("/android_asset/"));
       }
-      // The PWA registers a service worker; inside a file:// WebView this
-      // always fails — silence the error so the app boots cleanly.
-      @Override public void onReceivedError(WebView v, WebResourceRequest req, android.webkit.WebResourceError err) {
-        // no-op: offline app, nothing to recover into
+
+      // Sub-resource failures are expected noise in a file:// WebView (the PWA
+      // tries to register a service worker and to fetch a manifest — both fail
+      // harmlessly), so those stay silent. A *main-frame* failure is never
+      // noise: it means the bundle is wrong. Show the offending URL and reason
+      // instead of leaving Android's blank "can't load" page on screen with no
+      // way to tell what went missing.
+      @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+        if (req == null || !req.isForMainFrame()) return;
+        String msg = "Load failed: " + req.getUrl() + " — " + err.getDescription();
+        Log.e(TAG, msg);
+        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+      }
+
+      // One-shot boot stamp: proof of *which* build is actually running on the
+      // phone, which matters because debug APK artifacts are otherwise
+      // indistinguishable from one another.
+      @Override public void onPageFinished(WebView v, String url) {
+        if (bootStamped) return;
+        bootStamped = true;
+        String stamp = "Evalue " + versionName() + " · " + entryPath;
+        Log.i(TAG, "booted " + url + " (" + stamp + ")");
+        // Debug builds only: a release APK should not greet the user with a
+        // toast, but while debugging "is this even the build I just built?" is
+        // the first question that needs answering.
+        if (isDebuggable()) Toast.makeText(MainActivity.this, stamp, Toast.LENGTH_LONG).show();
       }
     });
     web.setWebChromeClient(new WebChromeClient() {
@@ -97,9 +133,71 @@ public class MainActivity extends Activity {
     bridge = new NativeBridge(this);
     web.addJavascriptInterface(bridge, "EvalueNative");
 
-    // assets.srcDirs points at the evalue_mobile/ folder itself, so its
-    // contents (index.html, js/, css/…) sit at the asset ROOT.
-    web.loadUrl("file:///android_asset/index.html");
+    web.loadUrl("file:///android_asset/" + entryPath);
+  }
+
+  /**
+   * Find the bundled entry page by probing the asset tree, so a mismatch
+   * between the Gradle asset mapping and this class degrades into "still
+   * works" rather than "blank screen".
+   */
+  private String resolveEntryPath() {
+    logAssetTree();
+    for (String candidate : new String[]{ "index.html", "evalue/index.html", "www/index.html" }) {
+      if (assetExists(candidate)) {
+        Log.i(TAG, "asset entry = " + candidate);
+        return candidate;
+      }
+    }
+    // No known layout matched — search one level down for any index.html.
+    try {
+      for (String dir : getAssets().list("")) {
+        for (String file : getAssets().list(dir)) {
+          if ("index.html".equals(file)) {
+            String found = dir + "/index.html";
+            Log.w(TAG, "asset entry = " + found + " (found by search)");
+            return found;
+          }
+        }
+      }
+    } catch (IOException e) {
+      Log.e(TAG, "could not list assets", e);
+    }
+    Log.e(TAG, "no index.html found anywhere under assets/");
+    return "index.html";
+  }
+
+  private boolean assetExists(String path) {
+    try {
+      getAssets().open(path).close();
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Log the asset root so the logcat / boot toast explains any mismatch. */
+  private void logAssetTree() {
+    try {
+      String[] root = getAssets().list("");
+      Log.i(TAG, "asset root: " + java.util.Arrays.toString(root));
+    } catch (IOException e) {
+      Log.e(TAG, "could not list asset root", e);
+    }
+  }
+
+  private boolean isDebuggable() {
+    return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+  }
+
+  private String versionName() {
+    try {
+      android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+      long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+      return pi.versionName + " (" + code + ")";
+    } catch (Exception e) {
+      return "unknown";
+    }
   }
 
   /** File-picker result → hand the chosen URI(s) back to the WebView. */
