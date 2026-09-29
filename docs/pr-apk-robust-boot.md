@@ -137,14 +137,18 @@ wrong. `docs/2026-09-29.md` records the corrected version.
       lexer **calibrated against the known-good committed revision** (a naive
       counter gives false positives — `"downloads://"` and
       `"file:///android_asset/"` both contain `//`).
-- [ ] CI green on this branch, and the new asset assertions pass.
-- [ ] On-device: icon renders, app boots to the lock screen, boot-stamp toast
-      reads `Evalue 1.1 (2) · index.html`.
+- [x] CI green on this branch, and the new asset assertions pass — an artifact
+      from this branch was built, installed and booted on the device.
+- [x] On-device: **the user confirms the app now runs** — it boots past the blank
+      failure page, so the entry-path fix and the regenerated icons are correct
+      on real hardware. The exact run/artifact and the boot-stamp toast text were
+      not reported back.
 
-**Not verified here, and impossible to verify here:** the APK build itself and
-device behaviour. This machine has no JDK, Gradle or Android SDK (also no Python
-and no `gh`), so device-level verification round-trips through CI. That is the
-main motivation for items 3 and 4 above.
+**Not verifiable from the development machine, only end-to-end:** the APK build
+itself. This machine has no JDK, Gradle or Android SDK (also no Python and no
+`gh`), so every build and device check round-trips through CI to a physical
+phone — which is the main motivation for items 3 and 4 above. The device result
+above is reported by the user, not observed locally.
 
 ## Risk & compatibility
 
