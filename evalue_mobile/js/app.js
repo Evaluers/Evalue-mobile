@@ -88,6 +88,11 @@ function dataUpTo(mk) {
       }),
     })),
   };
+  // a snapshot only sees the fund moves dated on/before it ends
+  out.transfers = (full.transfers || []).filter((t) => {
+    const tm = monthKey(t && t.date);
+    return tm && EvalueFinance.cmpMonth(tm, mk) <= 0;
+  });
   return out;
 }
 function viewData() { return monthlyActive() ? dataUpTo(selectedMonth) : EvalueStore.getData(); }
@@ -158,7 +163,7 @@ function renderKpis(dates) {
     { label: "Total spent", value: fmt(total), sub: dates.length + (dates.length === 1 ? " day" : " days") },
     { label: "Avg / day", value: fmt(avgDay), sub: total ? "Top: " + topCat : "—" },
     { label: "Net saved", value: fmt(net), sub: `of ${fmt(available)} available`, cls: net >= 0 ? "pos" : "neg" },
-    { label: "Invested", value: fmt(fin.investTotal), sub: "invest pot", cls: "pos" },
+    { label: "Invested", value: fmt(fin.investTotal), sub: "invest pot · movable", cls: "pos" },
   ];
   $("kpis").innerHTML = cards.map((c) => `
     <div class="kpi"><div class="label">${c.label}</div>
@@ -231,7 +236,8 @@ function renderPools() {
   const fin = finForView();
   const cur = fin.current;
   const anySpend = (m) => m && (m.spend.Food || m.spend.Travel || m.spend.Extra);
-  const hasActivity = fin.perMonth.some((m) => m.fund > 0 || anySpend(m)) || fin.emergency > 0 || fin.investTotal > 0;
+  const hasActivity = fin.perMonth.some((m) => m.fund > 0 || m.budgetPool > 0 || anySpend(m)) ||
+    fin.emergency > 0 || fin.investTotal > 0 || fin.taxTotal > 0;
   if (!hasActivity || !cur) { card.hidden = true; return; }
   card.hidden = false;
   $("poolsMonth").textContent = monthLabel(viewMonth());
@@ -301,9 +307,11 @@ function renderPools() {
   const summary = [
     { label: "Buffer left", value: fmt(cur.bufferRemaining), sub: `of ${fmt(cur.bufferPool)}` },
     { label: "Emergency", value: fmt(fin.emergency), sub: `cap ${fmt(fin.emergencyCap)}` },
-    { label: "Investment", value: fmt(fin.investTotal), sub: "pool" },
-    { label: "Tax reserve", value: fmt(fin.taxTotal), sub: "30% set aside" },
+    { label: "Investment", value: fmt(fin.investTotal), sub: "pool · movable" },
+    { label: "Tax reserve", value: fmt(fin.taxTotal), sub: "30% · movable" },
   ];
+  if (cur.transferIn > 0) summary.push({ label: "Moved in", value: fmt(cur.transferIn), sub: "from Tax/Invest/Emergency" });
+  if (cur.transferOut > 0) summary.push({ label: "Moved out", value: fmt(cur.transferOut), sub: "into budget / other pools" });
   if (cur.carryOut > 0) summary.push({ label: "Carried debt", value: fmt(cur.carryOut), sub: "owed to next month", cls: "neg" });
   const minis = `<div class="mini-kpis" style="margin-top:12px;">` + summary.map((c) =>
     `<div class="mini-kpi"><div class="label">${c.label}</div><div class="value ${c.cls || ""}">${c.value}</div><div class="sub">${c.sub}</div></div>`).join("") + `</div>`;
@@ -507,6 +515,66 @@ function renderBudgetPanel() {
       notes.auto.slice().reverse().map((e) =>
         `<div class="autolog-row"><span class="autolog-date">${escapeHtml(e.date)}</span>${escapeHtml(e.text)}</div>`).join("")
     : `<div class="autolog-empty">No rebalances logged this month.</div>`;
+}
+
+// ---------- pools: manual fund transfers (money out of Tax/Invest/Emergency) ----------
+// A transfer moves money OUT of a locked-feeling pool and places it somewhere it
+// is usable — this month's budget (so bills get covered), one category, or
+// another pool. finance.js applies them chronologically, so the dashboard tally
+// reflects the move instead of going negative.
+const POOL_LABEL = {
+  Tax: "Tax reserve", Invest: "Investment", Emergency: "Emergency fund",
+  Budget: "This month's budget", Food: "Food budget", Travel: "Travel budget", Extra: "Extra budget",
+};
+
+// applied (balance-clamped) amount per transfer id, across every month
+function appliedTransfers(fin) {
+  const map = {};
+  for (const m of fin.perMonth) for (const t of (m.transfers || [])) map[t.id] = t;
+  return map;
+}
+
+function populateTransferSelects() {
+  const from = $("tfFrom"), to = $("tfTo");
+  if (from.options.length) return;
+  from.innerHTML = EvalueStore.MOVE_FROM.map((p) => `<option value="${p}">${POOL_LABEL[p]}</option>`).join("");
+  to.innerHTML = EvalueStore.MOVE_TO.map((p) => `<option value="${p}">${POOL_LABEL[p]}</option>`).join("");
+  to.value = "Budget";
+  $("tfDate").value = TODAY;
+}
+
+function renderTransfers() {
+  DATA = EvalueStore.getData();
+  const fin = EvalueFinance.compute(DATA, EvalueStore.getSettings(), CUR_MONTH);
+  const cur = fin.current;
+  const balances = [
+    { label: "Tax reserve", value: fin.taxTotal, sub: "movable" },
+    { label: "Investment", value: fin.investTotal, sub: "movable" },
+    { label: "Emergency", value: fin.emergency, sub: "cap " + fmt(fin.emergencyCap) },
+    { label: "Budget", value: cur ? cur.budgetPool + cur.bufferPool : 0, sub: monthLabel(CUR_MONTH) },
+  ];
+  $("transferBalances").innerHTML = balances.map((c) => `
+    <div class="mini-kpi"><div class="label">${c.label}</div>
+      <div class="value">${fmt(c.value)}</div><div class="sub">${c.sub}</div></div>`).join("");
+
+  const applied = appliedTransfers(fin);
+  const rows = (DATA.transfers || []).slice().sort((a, b) => parseDMY(b.date) - parseDMY(a.date) || b.id - a.id);
+  $("transferList").innerHTML = rows.length
+    ? `<div class="autolog-title">Transfers — newest first</div>` + rows.map((t) => {
+      const a = applied[t.id];
+      const limited = a && a.applied < t.amount;
+      const amount = limited ? `${fmt(a.applied)} <span class="muted">of ${fmt(t.amount)}</span>` : fmt(t.amount);
+      const dry = a ? "" : ` <span class="muted">(nothing in that pool to move)</span>`;
+      return `<div class="autolog-row" style="display:flex;align-items:center;gap:8px;">
+        <span style="flex:1;">
+          <span class="autolog-date">${escapeHtml(t.date)}</span>
+          <b>${POOL_LABEL[t.from] || t.from}</b> → <b>${POOL_LABEL[t.to] || t.to}</b> · ${amount}${dry}${
+            t.note ? `<span class="muted"> — ${escapeHtml(t.note)}</span>` : ""}
+        </span>
+        <button class="del" data-xfer="${t.id}" title="delete this transfer">delete</button>
+      </div>`;
+    }).join("")
+    : `<div class="autolog-empty">No transfers yet — money stays in whatever pool it landed in. Anything in Tax or Investment can be moved here.</div>`;
 }
 
 // ---------- data tab: live emergency balance + export area ----------
@@ -805,7 +873,7 @@ function switchView(name, nav) {
   if (name === "dash") render();          // always recompute the dashboard when opened
   else if (name === "expenses") renderDayList();
   else if (name === "projects") { renderEarnings(); renderProjects(); }
-  else if (name === "income") renderBudgetPanel();
+  else if (name === "income") { populateTransferSelects(); renderTransfers(); renderBudgetPanel(); }
   else if (name === "data") renderDataPanel();   // refresh export + live emergency balance
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -899,6 +967,32 @@ function wire() {
   $("monthNoteSave").addEventListener("click", () => {
     try { EvalueStore.setMonthNote(CUR_MONTH, $("monthNote").value); toast("Note saved ✓"); renderBudgetPanel(); }
     catch (err) { toast(err.message, false); }
+  });
+
+  // move money between pools (tax/invest/emergency -> budget, a category, a pool)
+  $("transferForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    let t;
+    try {
+      t = EvalueStore.addTransfer({
+        date: $("tfDate").value.trim(), from: $("tfFrom").value, to: $("tfTo").value,
+        amount: $("tfAmount").value, note: $("tfNote").value,
+      });
+    } catch (err) { toast(err.message, false); return; }
+    $("tfAmount").value = ""; $("tfNote").value = "";
+    // refresh what's on screen; the dashboard recomputes when it is opened
+    renderTransfers(); renderBudgetPanel();
+    const fin = EvalueFinance.compute(EvalueStore.getData(), EvalueStore.getSettings(), CUR_MONTH);
+    const a = appliedTransfers(fin)[t.id];
+    if (!a) toast("Saved — nothing in that pool to move yet", false);
+    else if (a.applied < t.amount) toast(`Only ${fmt(a.applied)} was available — moved that ✓`);
+    else toast(`Moved ${fmt(a.applied)} ✓`);
+  });
+  $("transferList").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-xfer]"); if (!btn) return;
+    if (!confirm("Delete this transfer? The money goes back to the pool it came from.")) return;
+    EvalueStore.deleteTransfer(Number(btn.dataset.xfer));
+    toast("Transfer deleted ✓"); renderTransfers(); renderBudgetPanel();
   });
 
   // ---- projects ----

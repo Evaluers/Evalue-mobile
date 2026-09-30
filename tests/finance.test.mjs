@@ -133,6 +133,89 @@ test("carried debt is cleared by next month's budget first", () => {
   assert.ok(jul.carryOut < jul.carryIn);
 });
 
+// ------------------------------------------- manual transfers between pools
+// "Modular distribution": money set aside for Tax / Invest / Emergency is not
+// locked — a dated transfer can pull it into the budget (to pay bills), into one
+// category, or into another pool. These tests pin the semantics down.
+test("transfers: moving tax money into the budget covers the overspend and lifts the tally", () => {
+  const base = {
+    data_by_date: { "05/06/2026": { Food: [{ amount: 3000, note: "" }], Travel: [], Extra: [] } },
+    earnings: { projects: [{ id: 1, log: [{ myShare: 10000, bonus: 0, status: "Received", date: "01/06/2026", receivedDate: "01/06/2026" }] }] },
+  };
+  // Without a move only the 500 budget + 500 buffer are spendable → deep red.
+  const noMove = finance.compute(base, {}, "06/2026");
+  const noMoveNet = noMove.current.budgetPool + noMove.current.bufferPool - 3000;
+  assert.ok(noMoveNet < 0, "without a move the tally is in the red");
+
+  const moved = finance.compute({
+    ...base,
+    transfers: [{ id: 7, date: "03/06/2026", from: "Tax", to: "Budget", amount: 2000, note: "no tax due" }],
+  }, {}, "06/2026");
+  const cur = moved.current;
+  assert.equal(cur.transferIn, 2000);
+  assert.equal(cur.transferOut, 2000);
+  assert.equal(cur.transfers[0].applied, 2000);
+  assert.equal(cur.budgetPool, 2500);                     // 500 auto + 2000 moved in
+  assert.equal(moved.taxTotal, 1000);                     // 3000 set aside − 2000 freed
+  assert.equal(moved.investTotal, 5000);
+  assert.equal(cur.emerRescue, 0);                        // covered without raiding emergency
+  assert.equal(cur.uncovered, 0);                         // and nothing carried to next month
+  assert.equal(cur.budgetPool + cur.bufferPool - 3000, 0); // the tally is honest, not negative
+});
+
+test("transfers: a move is clamped to what the source pool actually holds", () => {
+  const data = {
+    data_by_date: {},
+    earnings: { projects: [{ id: 1, log: [{ myShare: 10000, bonus: 0, status: "Received", date: "01/06/2026", receivedDate: "01/06/2026" }] }] },
+    transfers: [{ id: 1, date: "02/06/2026", from: "Invest", to: "Budget", amount: 999999, note: "" }],
+  };
+  const fin = finance.compute(data, {}, "06/2026");
+  assert.equal(fin.current.transfers[0].requested, 999999);
+  assert.equal(fin.current.transfers[0].applied, 5000);   // the invest pot held 5000
+  assert.equal(fin.investTotal, 0);
+  assert.equal(fin.current.transferIn, 5000);
+});
+
+test("transfers: money moved into the emergency fund respects the cap, spilling to investment", () => {
+  const data = {
+    data_by_date: {},
+    earnings: { projects: [{ id: 1, log: [{ myShare: 10000, bonus: 0, status: "Received", date: "01/06/2026", receivedDate: "01/06/2026" }] }] },
+    transfers: [{ id: 1, date: "02/06/2026", from: "Tax", to: "Emergency", amount: 3000, note: "" }],
+  };
+  const fin = finance.compute(data, { emergencyCap: 1000 }, "06/2026");
+  assert.equal(fin.taxTotal, 0);
+  assert.equal(fin.emergency, 1000);
+  // 5000 base invest + 2000 spill from the move + 1000 monthly inflow over the full cap
+  assert.equal(fin.investTotal, 8000);
+});
+
+test("transfers: a transfer-only month still shows up and carries its effect", () => {
+  const data = {
+    data_by_date: {},
+    earnings: { projects: [{ id: 1, log: [{ myShare: 10000, bonus: 0, status: "Received", date: "01/06/2026", receivedDate: "01/06/2026" }] }] },
+    transfers: [{ id: 1, date: "10/07/2026", from: "Tax", to: "Extra", amount: 500, note: "bill" }],
+  };
+  const fin = finance.compute(data, {}, "07/2026");
+  const jul = fin.perMonth.find((m) => m.month === "07/2026");
+  assert.ok(jul, "the transfer-only month appears");
+  assert.equal(jul.inCat.Extra, 500);
+  assert.equal(jul.caps.Extra, 500);            // no income that month → the move IS the cap
+  assert.equal(fin.taxTotal, 2500);             // 3000 set aside in June − 500 moved in July
+});
+
+test("transfers: a move cannot draw on money that hasn't accrued yet", () => {
+  const data = {
+    data_by_date: {},
+    earnings: { projects: [{ id: 1, log: [{ myShare: 10000, bonus: 0, status: "Received", date: "01/06/2026", receivedDate: "01/06/2026" }] }] },
+    transfers: [{ id: 1, date: "02/05/2026", from: "Tax", to: "Invest", amount: 5000, note: "" }],
+  };
+  const fin = finance.compute(data, {}, "06/2026");
+  const may = fin.perMonth.find((m) => m.month === "05/2026");
+  assert.equal(may.transferOut, 0);
+  assert.equal(may.transfers.length, 0);        // nothing had accrued in May
+  assert.equal(fin.taxTotal, 3000);
+});
+
 // --------------------------------------------- insurance + completed sweep
 test("survival insurance only on the live current month after a full rescue", () => {
   // Emergency starts well-funded so the rescue fully covers the deficit

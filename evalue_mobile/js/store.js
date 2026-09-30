@@ -15,8 +15,15 @@
  *           allocation: [ Template-2 allocation rows (auto + manual) ]
  *         } ],
  *         nextId
- *       }
+ *       },
+ *       transfers: [ { id, date, from, to, amount, note } ],  // manual pool moves
+ *       nextTransferId
  *   }
+ *
+ * A transfer moves money OUT of Tax / Invest / Emergency and places it in the
+ * budget (or one category), another pool, or the emergency fund — the
+ * "modular distribution of funds" the pools card surfaces. finance.js applies
+ * them chronologically, so past-month snapshots stay truthful.
  *
  * The data_by_date / allotment / saved_section parts stay 1:1 with the desktop
  * Evalue.json. The earnings part is new and phone-side.
@@ -29,6 +36,11 @@ const EvalueStore = (function () {
   const CATS = ["Food", "Travel", "Extra"];
   const STATUSES = ["Received", "Pending", "Under Processing"];
   const TAX_RATE = 0.30, PERSONAL_RATE = 0.20, INVEST_RATE = 0.50;
+  // Manual fund moves ("modular distribution"): which pools money can be pulled
+  // OUT of, and where it can be placed. Every pool here is a real balance the
+  // finance engine computes — see finance.js `transfers`.
+  const MOVE_FROM = ["Tax", "Invest", "Emergency"];
+  const MOVE_TO = ["Budget", "Food", "Travel", "Extra", "Emergency", "Invest", "Tax"];
 
   let _data = null;
   let _aesKey = null;                 // in memory only; forgotten on lock / close
@@ -147,7 +159,24 @@ const EvalueStore = (function () {
         auto: (e && Array.isArray(e.auto)) ? e.auto : [],
       };
     }
+    // manual fund transfers: [ { id, date, from, to, amount, note } ]
+    d.transfers = (Array.isArray(d.transfers) ? d.transfers : []).map(_normaliseTransfer);
+    let nextTransferId = d.transfers.reduce((m, t) => Math.max(m, t.id || 0), 0) + 1;
+    for (const t of d.transfers) if (!t.id) t.id = nextTransferId++;   // backfill ids on legacy rows
+    d.nextTransferId = Math.max(nextTransferId, Number(d.nextTransferId) || 0);
     return d;
+  }
+
+  function _normaliseTransfer(t) {
+    t = (t && typeof t === "object") ? t : {};
+    return {
+      id: Number(t.id) || 0,
+      date: typeof t.date === "string" ? t.date : "",
+      from: MOVE_FROM.includes(t.from) ? t.from : "Tax",
+      to: MOVE_TO.includes(t.to) ? t.to : "Budget",
+      amount: round2(t.amount),
+      note: typeof t.note === "string" ? t.note : "",
+    };
   }
 
   function _normaliseLogRow(r) {
@@ -253,6 +282,31 @@ const EvalueStore = (function () {
   // ---- settings (emergency-fund cap & opening balance) ----
   function getSettings() { return getData().settings; }
   function setSetting(key, value) { _data.settings[key] = num(value); _persist(); return _data.settings; }
+
+  // ---- manual fund transfers (move money out of a pool and place it elsewhere) ----
+  function listTransfers() { return getData().transfers; }
+
+  function addTransfer({ date, from, to, amount, note } = {}) {
+    if (!_validDate(date)) throw new Error("Date must be DD/MM/YYYY and a real date.");
+    if (!MOVE_FROM.includes(from)) throw new Error("Money can only be moved out of Tax, Invest or Emergency.");
+    if (!MOVE_TO.includes(to)) throw new Error("Pick where the money should go (Budget, a category, Emergency, Invest or Tax).");
+    if (from === to) throw new Error("Pick two different pools to move between.");
+    amount = Number(amount);
+    if (!(amount > 0)) throw new Error("Amount must be greater than zero.");
+    const t = {
+      id: _data.nextTransferId++, date, from, to,
+      amount: round2(amount), note: (note || "").trim(),
+    };
+    _data.transfers.push(t);
+    _persist();
+    return t;
+  }
+
+  function deleteTransfer(id) {
+    _data.transfers = _data.transfers.filter((t) => t.id !== Number(id));
+    _persist();
+    return _data;
+  }
 
   // ====================================================== EARNINGS / PROJECTS
   function listProjects() { return getData().earnings.projects; }
@@ -438,6 +492,16 @@ const EvalueStore = (function () {
       Object.assign(_data.monthly_allotment, incoming.monthly_allotment);
       Object.assign(_data.saved_section, incoming.saved_section);
       Object.assign(_data.month_notes, incoming.month_notes);
+      // transfers have no natural key, so append them and skip exact duplicates
+      // (re-importing the same backup must not double the moves)
+      const seen = new Set(_data.transfers.map((t) => `${t.date}|${t.from}|${t.to}|${t.amount}|${t.note}`));
+      for (const t of incoming.transfers) {
+        const key = `${t.date}|${t.from}|${t.to}|${t.amount}|${t.note}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        t.id = _data.nextTransferId++;
+        _data.transfers.push(t);
+      }
       // merge projects by name (incoming wins)
       const byName = {};
       _data.earnings.projects.forEach((p) => (byName[p.name.toLowerCase()] = p));
@@ -462,7 +526,7 @@ const EvalueStore = (function () {
   function wipe() { _data = _normalise({}); _persist(); return _data; }   // keeps the password
 
   return {
-    CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE,
+    CATS, STATUSES, TAX_RATE, PERSONAL_RATE, INVEST_RATE, MOVE_FROM, MOVE_TO,
     today, monthOf, num, round2,
     // lock / encryption
     isInitialised, isUnlocked, createMaster, unlock, lock, factoryReset,
@@ -470,6 +534,7 @@ const EvalueStore = (function () {
     addExpense, deleteExpense, deleteDay, setAllotment, setSaved,
     getMonthNotes, setMonthNote, addMonthAutoLog,
     getSettings, setSetting,
+    listTransfers, addTransfer, deleteTransfer,
     // earnings
     listProjects, getProject, createProject, renameProject, deleteProject,
     addLogRow, updateLogCell, deleteLogRow,

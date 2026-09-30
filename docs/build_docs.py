@@ -204,6 +204,11 @@ code(
     }, ... ],
     "nextId": <int>
   },
+  "transfers": [ { "id": <int>, "date": "DD/MM/YYYY",
+                   "from": "Tax"|"Invest"|"Emergency",
+                   "to": "Budget"|"Food"|"Travel"|"Extra"|"Emergency"|"Invest"|"Tax",
+                   "amount": <num>, "note": "<text>" }, ... ],
+  "nextTransferId": <int>,
   "month_notes": {
     "MM/YYYY": {
       "manual": "<your own note for the month>",
@@ -221,6 +226,7 @@ table(
         ["monthly_allotment", "Only holds MANUAL budget overrides; the normal budget is computed from earnings."],
         ["saved_section", "Legacy; no longer used."],
         ["earnings.projects[]", "Project folders, each with a work log (Template 1) + allocation (Template 2)."],
+        ["transfers", "Manual fund moves: money taken OUT of Tax / Invest / Emergency and placed in the budget (or one category), another pool, or emergency. Dated, so a past-month snapshot only sees the moves that had happened by then."],
         ["month_notes", "Per month: your MANUAL note + an AUTO log of each budget rebalance (date + text)."],
         ["settings", "Emergency-fund cap (the 'min-max'), opening balance, and the per-category survival allowance (insurancePerCat, default Rs.500)."],
     ],
@@ -268,7 +274,7 @@ table(
         ["Dashboard", "KPIs (incl. Net saved), the Freelance-earnings card, the Budget & pools card, the charts."],
         ["Add -> Earned", "The project folder list (default). Create / open / rename projects; sort & filter."],
         ["Add -> Expense", "A day list (today on top) with Date/Amount sort + month filter, and '+ New' for any date."],
-        ["Add -> Budget", "This month's auto-computed budget box, a manual override form, and the Month-notes card (manual + auto-log)."],
+        ["Income -> Budget & moves", "The Move-money card (live pool balances + a dated transfer form + the move list), this month's auto-computed budget box, a manual override form, and the Month-notes card (manual + auto-log)."],
         ["Data", "Export (JSON & spreadsheet), Import, Emergency settings, Lock now, Reset / Wipe."],
         ["Project detail", "Editable title + Template 1 work log + Template 2 allocation grids."],
         ["Day detail", "Add-expense form + that day's entries + delete-the-whole-day button."],
@@ -423,6 +429,30 @@ bullets([
     "**Net saved** = available (budget + buffer) − spent over the period — the reverse of "
     "spending; it can go negative if you overspend beyond the buffer.",
 ])
+h(2, "7.7 Moving money between pools (manual transfers)")
+p("Tax, Investment and Emergency are real balances, not locked buckets — **Income → Move money** "
+  "takes money out of one pool and places it somewhere usable. This is what keeps the tally "
+  "honest: if no tax turns out to be due, free the tax reserve; if the invest pot had to pay "
+  "bills, move it into that month's budget so the spend is covered instead of the net position "
+  "going negative.")
+bullets([
+    "**Out of:** Tax reserve · Investment · Emergency fund.",
+    "**Into:** this month's budget (split Food 33 / Travel 22 / Extra 45, exactly like the auto "
+    "pool), a single category (Food / Travel / Extra, which raises just that cap), another pool "
+    "(Tax / Invest / Emergency), or the emergency fund.",
+    "**Dated**: a transfer applies to the month of its date, as that month opens — and each "
+    "month's Tax/Invest accrual lands first, so money received this month is movable the same "
+    "month.",
+    "**Clamped**: a move can never exceed what its source holds at that point (the form tells you "
+    "the live balances; an over-request moves only what is there).",
+    "**Into the emergency fund** obeys the cap — anything over it spills into Investment, the "
+    "same rule as the monthly inflow.",
+    "**Moving into the budget raises that month's caps**, so the money covers bills and shows up "
+    "as available in the net position; it can also clear carried debt first (auto months).",
+    "Every move is listed on the Income tab (newest first) with a **delete** that puts the money "
+    "back where it came from. Moves travel with your backup, and merging an import never "
+    "duplicates one.",
+])
 
 # ===========================================================================
 pagebreak()
@@ -433,9 +463,9 @@ table(
     [
         ["KPI: Total spent / Avg per day", "Spend over the range; average + top category"],
         ["KPI: Net saved", "Available (budget + buffer) − spent (reverse of spending)"],
-        ["KPI: Invested", "The running Investment pot"],
+        ["KPI: Invested", "The running Investment pot (marked 'movable' — see 7.7)"],
         ["Freelance-earnings card", "Received / Pending / Processing / Received-this-month (by received date)"],
-        ["Budget & pools card", "Per-category caps vs spend with the overspend cascade (8.2); Buffer, Emergency, Investment, Tax, and a Carried-debt tile when debt rolls forward"],
+        ["Budget & pools card", "Per-category caps vs spend with the overspend cascade (8.2); Buffer, Emergency, Investment, Tax, plus Moved-in / Moved-out tiles when transfers ran this month, and a Carried-debt tile when debt rolls forward"],
         ["Charts", "Spending over time, Cumulative, Category split, Net position by month, Budget vs actual, Spend by month & category"],
     ],
 )

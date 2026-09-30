@@ -168,6 +168,65 @@ test("settings round-trip", async () => {
   assert.equal(store.getSettings().emergencyStart, 0); // default survives
 });
 
+// ------------------------------------------- fund transfers (pool moves)
+test("transfers: validation, rounding, persistence and delete", async () => {
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  assert.deepEqual(fromVM(store.listTransfers()), []);
+  assert.throws(() => store.addTransfer({ date: "31/02/2026", from: "Tax", to: "Budget", amount: 10 }), /real date/);
+  assert.throws(() => store.addTransfer({ date: "05/06/2026", from: "Food", to: "Budget", amount: 10 }), /Tax, Invest or Emergency/);
+  assert.throws(() => store.addTransfer({ date: "05/06/2026", from: "Tax", to: "Nowhere", amount: 10 }), /where the money/);
+  assert.throws(() => store.addTransfer({ date: "05/06/2026", from: "Tax", to: "Tax", amount: 10 }), /two different pools/);
+  assert.throws(() => store.addTransfer({ date: "05/06/2026", from: "Tax", to: "Budget", amount: 0 }), /greater than zero/);
+
+  const t = store.addTransfer({ date: "05/06/2026", from: "Tax", to: "Budget", amount: 1500.456, note: "  no tax due  " });
+  assert.equal(t.amount, 1500.46);
+  assert.equal(t.note, "no tax due");
+  assert.ok(t.id >= 1);
+  await flush();
+
+  store.lock();
+  assert.ok(await store.unlock("pw-123456"));
+  const list = fromVM(store.listTransfers());
+  assert.equal(list.length, 1);
+  assert.equal(list[0].from, "Tax");
+  assert.equal(list[0].to, "Budget");
+  assert.equal(list[0].amount, 1500.46);
+
+  store.deleteTransfer(t.id);
+  assert.equal(fromVM(store.listTransfers()).length, 0);
+});
+
+test("transfers: import keeps the ledger, merge never duplicates a move", async () => {
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  store.addTransfer({ date: "05/06/2026", from: "Invest", to: "Extra", amount: 900, note: "bill" });
+  await flush();
+  const json = store.exportJSON();
+
+  store.importJSON(json, { merge: true });                 // same backup twice → still one move
+  assert.equal(fromVM(store.listTransfers()).length, 1);
+
+  const modified = JSON.parse(json);
+  modified.transfers = [{ date: "01/07/2026", from: "Tax", to: "Emergency", amount: "100", note: "" }];
+  store.importJSON(JSON.stringify(modified));              // replace honours the incoming ledger
+  const list = fromVM(store.listTransfers());
+  assert.equal(list.length, 1);
+  assert.equal(list[0].to, "Emergency");
+  assert.equal(list[0].amount, 100);
+  assert.ok(list[0].id >= 1, "an id is backfilled for rows that arrive without one");
+  assert.ok(store.getData().nextTransferId > list[0].id, "the next id can't collide with an imported row");
+});
+
+test("transfers: legacy data without a ledger normalises to an empty list", async () => {
+  const { store } = makeSandbox();
+  await store.createMaster("pw-123456");
+  assert.deepEqual(fromVM(store.getData().transfers), []);
+  store.wipe();
+  assert.deepEqual(fromVM(store.listTransfers()), []);
+  assert.equal(store.getData().nextTransferId, 1);
+});
+
 // --------------------------------------------------------- export / import
 test("export → import (replace and merge) round-trips", async () => {
   const { store } = makeSandbox();

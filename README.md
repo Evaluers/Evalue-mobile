@@ -37,6 +37,11 @@ space (separate from your browser; use Data → Export/Import to move data).
 - **🎯 Budget & pools** — the received money drives a monthly budget (Food 33 /
   Travel 22 / Extra 45), a **buffer** that auto-covers overspend, an **emergency
   fund** (fills to a cap, overflow → investment), and an **investment** pot.
+- **🔀 Modular pools (move money)** — tax, investment and emergency money isn't
+  locked. Take it out and place it anywhere: into this month's budget (so bills
+  get covered and the net position stays honest instead of negative), straight
+  into one category, or into another pool. Moves are dated, saved with your
+  data, and each can be deleted to put the money back.
 - **📅 Expenses** — day-by-day spending with notes; the dashboard shows your
   **net position** (available − spent), charts, and the live pools.
 - **🗂️ Data** — export a JSON backup or a multi-tab `.xls` of your projects;
