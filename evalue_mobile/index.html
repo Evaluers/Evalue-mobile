@@ -71,7 +71,7 @@
 
       <div class="card pools-card" id="poolsCard" hidden>
         <h3>🎯 Budget &amp; pools — <span id="poolsMonth"></span></h3>
-        <p class="hint">Budget = 25% of the Personal <b>received this month</b>, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45. Buffer auto-covers overspend. Emergency fills to its cap; the rest spills to Investment.</p>
+        <p class="hint">Budget = 25% of the Personal <b>received this month</b>, split Food&nbsp;33 / Travel&nbsp;22 / Extra&nbsp;45. Buffer auto-covers overspend. Emergency fills to its cap; the rest spills to Investment. Tax &amp; investment money isn't locked — move it with <b>Income → Move money</b>.</p>
         <div id="poolsBody"></div>
       </div>
 
@@ -236,7 +236,7 @@
       </div>
     </section>
 
-    <!-- ============ INCOME (sources + budgets) ============ -->
+    <!-- ============ INCOME (sources + budgets + fund moves) ============ -->
     <section class="view" id="view-income">
       <div class="card" id="incomeCard">
         <div class="row-between">
@@ -292,6 +292,31 @@
             <button class="btn ghost" type="button" id="inCancelBtn">Cancel</button>
           </div>
         </form>
+      </div>
+
+      <div class="card pools-card">
+        <h3>🔀 Move money between pools</h3>
+        <p class="hint">Tax and investment money is <b>not locked</b>. Move any of it into this month's budget (so bills get covered), straight into one category, or into another pool — a real, dated move that counts in your tally, so your net position stays honest instead of going negative.</p>
+        <div class="mini-kpis" id="transferBalances"></div>
+        <form id="transferForm" class="fields" style="margin-top:14px;">
+          <label class="fld">Date
+            <input type="text" id="tfDate" inputmode="numeric" placeholder="DD/MM/YYYY" required />
+          </label>
+          <label class="fld">From
+            <select class="inp" id="tfFrom"></select>
+          </label>
+          <label class="fld">To
+            <select class="inp" id="tfTo"></select>
+          </label>
+          <label class="fld">Amount (₹)
+            <input type="number" id="tfAmount" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" required />
+          </label>
+          <label class="fld">Note — why?
+            <input type="text" id="tfNote" placeholder="e.g. no tax due this year · invest pot paid a bill" />
+          </label>
+          <button class="btn" type="submit">🔀 Move money</button>
+        </form>
+        <div id="transferList"></div>
       </div>
 
       <div class="card pools-card">
