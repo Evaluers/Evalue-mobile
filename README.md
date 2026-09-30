@@ -17,9 +17,11 @@ your phone's Downloads folder and the file picker works for imports.
 Every push builds a debug APK via GitHub Actions (`.github/workflows/ci.yml`):
 
 1. Open the repo's **Actions** tab → the latest **CI** run on your branch.
-2. Download the **Evalue-debug-apk** artifact and unzip it.
-3. Copy `app-debug.apk` to your phone and install it (allow "install unknown
-   apps" for your file manager when asked).
+2. Download the artifact — it is named after its version and commit, e.g.
+   **`Evalue-1.1-9f3c2ab`**, so two branches can never look alike — then unzip it.
+3. Copy the `.apk` to your phone and install it (allow "install unknown apps"
+   for your file manager when asked). It installs **over** the previous build and
+   keeps your data — see [Signing](#signing--why-upgrades-keep-your-data).
 
 The app asks for **no permissions** and never touches the network — it's the
 bundled web app in a locked-down WebView, storing data in its own private app
@@ -75,10 +77,14 @@ evalue_mobile/
 └── icons/                 ← app icons (192 / 512 / maskable)
 android/                   ← APK wrapper: WebView activity + bridges, no deps
 tests/                     ← Node test suite (finance engine + store E2E)
-scripts/gen-icons.mjs      ← regenerates the launcher icons
+scripts/gen-icons.mjs             ← regenerates the launcher icons
+scripts/gen-signing-key.sh        ← creates the ONE key the APKs are signed with
 docs/                      ← Evalue_Documentation.odt + session notes
 .github/workflows/ci.yml   ← tests + APK artifact on every push
 ```
+
+`android/app/expected-signer.sha256` is the public fingerprint of that key and is
+committed; the key itself lives outside the repo.
 
 ## Tests
 
@@ -122,7 +128,49 @@ gradle assembleDebug          # output: app/build/outputs/apk/debug/app-debug.ap
 ```
 
 CI does exactly this (with `gradle/actions/setup-gradle`) and uploads the APK
-as an artifact on every push.
+as an artifact on every push. If `android/keystore.properties` exists (written by
+`gen-signing-key.sh` below) your local build is signed with the same stable key
+as CI's, so it also upgrades in place.
+
+## Signing — why upgrades keep your data
+
+Android installs a new APK **over** an existing app only when both carry the
+**same signature**. Gradle's built-in debug key is regenerated from scratch on
+every CI runner, so every build used to arrive with a different signature — and
+the only way to install it was to uninstall first, which deletes the app's
+private storage, i.e. **the entire dataset**, because everything lives in the
+WebView's `localStorage`.
+
+Evalue is signed with **one stable key**, generated once:
+
+```bash
+bash scripts/gen-signing-key.sh
+```
+
+It writes the keystore and a secrets sheet **outside the repo**
+(`$HOME/.evalue-signing/`), a gitignored `android/keystore.properties` so local
+builds use the same key, and the public fingerprint
+`android/app/expected-signer.sha256`, which **is** committed. Then add the two
+repository secrets it lists under *Settings → Secrets and variables → Actions*,
+or:
+
+```bash
+sed -n '2p' ~/.evalue-signing/github-secrets.txt | gh secret set EVALUE_KEYSTORE_BASE64
+sed -n '5p' ~/.evalue-signing/github-secrets.txt | gh secret set EVALUE_KEYSTORE_PASSWORD
+```
+
+CI decodes the key, runs `gradle verifySigningKey` — comparing the keystore
+against the committed fingerprint and **failing the build** on a mismatch — and
+then reads the signature back out of the finished APK with `apksigner` to prove
+the artifact really carries it. If the secret is absent (a fork's PR, or before
+setup) the build still succeeds, but the log and the run summary say plainly that
+the APK cannot upgrade in place.
+
+> **Back up the keystore.** Lose it and no future APK can ever upgrade an
+> installed app in place again. And **one uninstall is still needed once**: the
+> APK already on your phone was signed with a throwaway key — Data → Export
+> first, then uninstall → install the next build → Import. Every upgrade after
+> that is in place, with the data kept.
 
 ## Backups & safety
 

@@ -1,0 +1,12 @@
+# Shell scripts must keep LF line endings, on every platform.
+#
+# This checkout uses core.autocrlf=true, so a file committed with LF comes back
+# out with CRLF on the next checkout. For a shell script that is fatal: the
+# interpreter reads the stray carriage return as part of the word, so
+# `bash scripts/gen-signing-key.sh` dies with
+# "set: pipefail\r: invalid option name" / "$'\r': command not found".
+#
+# Windows users are exactly who runs scripts/*.sh (keytool and the Android
+# toolchain live there), so the scripts are pinned to LF in the repository
+# regardless of the local autocrlf setting.
+*.sh text eol=lf
