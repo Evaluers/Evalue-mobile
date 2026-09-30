@@ -25,6 +25,13 @@
  *   - Month-end leftovers (unspent budget + leftover buffer, incl. unspent
  *     insurance) for COMPLETED months go to Emergency first (toward cap),
  *     remainder to Investment.
+ *   - MANUAL TRANSFERS (data.transfers) move money between the pools: out of
+ *     Tax / Invest / Emergency and into the budget (or one category), another
+ *     pool, or the emergency fund. They are dated, so they apply to the month
+ *     of their date; a move can never exceed what its source holds at that
+ *     point, and anything moved into the budget raises that month's caps —
+ *     which is how "I used the investment money to pay bills" keeps the net
+ *     position honest instead of negative.
  *
  * Same file runs in the browser (window.EvalueFinance) and in Node (require).
  */
@@ -32,6 +39,7 @@
   "use strict";
 
   const CATS = ["Food", "Travel", "Extra"];
+  const MOVE_FROM = ["Tax", "Invest", "Emergency"];   // pools a manual transfer can draw on
   const pad = (n) => String(n).padStart(2, "0");
   const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
   const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -111,25 +119,76 @@
       }
     }
 
-    // 3) Build the chronological month list (received months, spend months, current)
-    const set = new Set([...Object.keys(personalM), ...Object.keys(spendM)]);
+    // 2c) Manual transfers, grouped by the month of their date so a snapshot
+    //     sees only the moves that had happened by then.
+    const transfersM = {};
+    for (const tf of (Array.isArray(data.transfers) ? data.transfers : [])) {
+      const mk = monthOf(tf && tf.date); if (!mk) continue;
+      (transfersM[mk] = transfersM[mk] || []).push(tf);
+    }
+
+    // 3) Build the chronological month list (received, spend, transfer and current months)
+    const set = new Set([...Object.keys(personalM), ...Object.keys(spendM), ...Object.keys(transfersM)]);
     if (currentMonth) set.add(currentMonth);
     const months = [...set].filter(Boolean).sort(cmpMonth);
 
-    // 4) Running state (carried chronologically across months)
+    // 4) Running state (carried chronologically across months). Base tax/invest
+    //    now accrue INSIDE the loop, so a month's transfers can only draw on what
+    //    has actually accrued by that month.
     let emergency = settings.emergencyStart;
     let investTotal = 0, taxTotal = 0, carryDebt = 0;  // carryDebt = uncovered overspend owed forward
-    for (const mk of Object.keys(investBaseM)) investTotal += investBaseM[mk]; // base invest accrues as earned
-    for (const mk of Object.keys(taxM)) taxTotal += taxM[mk];
 
     const INSURANCE = num(settings.insurancePerCat);
 
     const perMonth = [];
     for (const M of months) {
+      // this month's base tax/invest land first, so money earned this month is
+      // already movable by a transfer dated in the same month
+      taxTotal += taxM[M] || 0;
+      investTotal += investBaseM[M] || 0;
+
+      // ---- MANUAL TRANSFERS dated in this month (applied as the month opens) ----
+      // out of Tax/Invest/Emergency -> budget, a single category, or another pool.
+      // A move is clamped to what the source pool holds at this point.
+      let inBudget = 0;                                     // straight into the month's budget pool
+      const inCat = { Food: 0, Travel: 0, Extra: 0 };        // straight into one category's cap
+      let transferIn = 0, transferOut = 0;
+      const appliedTransfers = [];
+      for (const tf of (transfersM[M] || [])) {
+        if (!tf || MOVE_FROM.indexOf(tf.from) === -1 || tf.from === tf.to) continue;
+        const want = num(tf.amount);
+        if (!(want > 0)) continue;
+        let moved = want;
+        if (tf.from === "Tax") moved = Math.min(moved, taxTotal);
+        else if (tf.from === "Invest") moved = Math.min(moved, investTotal);
+        else moved = Math.min(moved, emergency);
+        if (!(moved > 0)) continue;                          // nothing in the source -> nothing to move
+        if (tf.from === "Tax") taxTotal -= moved;
+        else if (tf.from === "Invest") investTotal -= moved;
+        else emergency -= moved;
+        transferOut += moved;
+
+        if (tf.to === "Tax") taxTotal += moved;
+        else if (tf.to === "Invest") investTotal += moved;
+        else if (tf.to === "Emergency") {
+          const room = Math.max(0, settings.emergencyCap - emergency);
+          const toEmer = Math.min(moved, room);
+          emergency += toEmer;
+          investTotal += moved - toEmer;                     // over the cap spills to invest
+        } else if (tf.to === "Budget") inBudget += moved;
+        else if (CATS.indexOf(tf.to) !== -1) inCat[tf.to] += moved;
+        transferIn += moved;
+
+        appliedTransfers.push({
+          id: tf.id, date: tf.date, from: tf.from, to: tf.to,
+          requested: r2(want), applied: r2(moved), note: tf.note || "",
+        });
+      }
+
       const incomeEntries = incomeM[M] || [];
       const incomeTotal = incomeEntries.reduce((s, e) => s + e.amount, 0);
       const fund = (personalM[M] || 0) + incomeTotal;      // sources + freelance Personal
-      const autoPool = fund * settings.budgetPct;
+      const autoPool = fund * settings.budgetPct + inBudget; // moved-in money joins this month's budget
       // manual override: if monthly_allotment[M] is set (non-zero), it replaces the auto caps
       const man = (data.monthly_allotment || {})[M];
       const manualSet = !!man && (num(man.Food) + num(man.Travel) + num(man.Extra)) > 0;
@@ -141,6 +200,9 @@
       if (manualSet) {
         // manual caps are user-fixed, so debt comes out of buffer/emergency (below), not the caps
         caps = { Food: num(man.Food), Travel: num(man.Travel), Extra: num(man.Extra) };
+        const base = caps.Food + caps.Travel + caps.Extra;
+        // moved-in money enlarges the override pro-rata (evenly when it's all zero)
+        for (const c of CATS) caps[c] += base > 0 ? inBudget * (caps[c] / base) : inBudget / CATS.length;
         budgetPool = caps.Food + caps.Travel + caps.Extra;
       } else {
         carryPaidByBudget = Math.min(autoPool, carryDebt);
@@ -148,6 +210,8 @@
         budgetPool = autoPool - carryPaidByBudget;      // debt eats into this month's budget first
         caps = { Food: budgetPool * settings.splitFood, Travel: budgetPool * settings.splitTravel, Extra: budgetPool * settings.splitExtra };
       }
+      // money moved straight into a category raises that cap (and the month's pool)
+      for (const c of CATS) { caps[c] += inCat[c]; budgetPool += inCat[c]; }
       const bufferPoolRaw = fund * settings.bufferPct;
       const carryPaidByBuffer = Math.min(bufferPoolRaw, carryDebt);
       carryDebt -= carryPaidByBuffer;
@@ -246,6 +310,9 @@
         overflowToInvest: r2(overflowToInvest), leftoverToEmergency: r2(leftoverToEmergency),
         leftoverToInvest: r2(leftoverToInvest), emergencyAfter: r2(emergency), completed,
         manual: manualSet,
+        transferIn: r2(transferIn), transferOut: r2(transferOut),
+        inBudget: r2(inBudget), inCat: { Food: r2(inCat.Food), Travel: r2(inCat.Travel), Extra: r2(inCat.Extra) },
+        transfers: appliedTransfers,
       });
     }
 
@@ -260,7 +327,7 @@
     };
   }
 
-  const api = { compute, monthOf, prevMonth, nextMonth, cmpMonth, DEFAULTS };
+  const api = { compute, monthOf, prevMonth, nextMonth, cmpMonth, DEFAULTS, MOVE_FROM };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.EvalueFinance = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
