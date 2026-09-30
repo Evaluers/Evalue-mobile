@@ -155,7 +155,7 @@ numbers([
     "The logo",
     "Offline / PWA mechanics",
     "Testing — engine unit tests + in-browser checks",
-    "Deployment (GitHub Pages, install)",
+    "Deployment (GitHub Pages, install; the Android APK build & signing)",
     "Usage guide",
     "Edge cases, gotchas & the timing model",
     "Known limitations & deferred items",
@@ -648,6 +648,37 @@ numbers([
 p("Free-plan Pages needs a public repo to publish; you can switch it private after installing. "
   "Local test: `cd evalue_mobile && python3 -m http.server 8099`.")
 
+h(2, "17.1 The Android APK — builds, artifacts & one stable signing key")
+p("The same web app also ships as a standalone Android APK: the contents of `evalue_mobile/` "
+  "are bundled as the WebView's assets, so the phone needs no server and no network. Every push "
+  "runs the test suite and, only if it passes, builds a debug APK in CI "
+  "(`.github/workflows/ci.yml`). The artifact is named after its version and commit "
+  "(`Evalue-<versionName>-<short sha>`, e.g. `Evalue-1.1-9f3c2ab`) so two branches can never "
+  "produce a look-alike file, and the run summary repeats the branch, version, commit and "
+  "signing key.")
+p("**The signature is what lets a new APK upgrade the installed app instead of replacing it.** "
+  "Android installs over an existing app only when the new APK carries the *same* signing key. "
+  "Gradle's built-in debug key is regenerated from scratch on every CI runner, so each build "
+  "used to arrive with a different signature and the only way to install it was to uninstall "
+  "first — which deletes the app's private storage, i.e. the whole dataset, because everything "
+  "lives in the WebView's `localStorage`.")
+p("Evalue is therefore signed with **one stable key**, created once (and never committed):")
+code("""bash scripts/gen-signing-key.sh          # key + secrets sheet, written OUTSIDE the repo
+# then, once, from the sheet it printed ($HOME/.evalue-signing/github-secrets.txt):
+sed -n '2p' ~/.evalue-signing/github-secrets.txt | gh secret set EVALUE_KEYSTORE_BASE64
+sed -n '5p' ~/.evalue-signing/github-secrets.txt | gh secret set EVALUE_KEYSTORE_PASSWORD""")
+p("Only the certificate's public SHA-256 fingerprint is committed "
+  "(`android/app/expected-signer.sha256`); the keystore and its password live in the secrets "
+  "store and outside the repo. The build takes the key from `EVALUE_KEYSTORE_PATH` / "
+  "`EVALUE_KEYSTORE_PASSWORD` (CI) or from the gitignored `android/keystore.properties` "
+  "(local), and `verifySigningKey` runs before every `assemble*`: it loads the keystore, hashes "
+  "the certificate and **fails the build** if it does not match the committed fingerprint, "
+  "because an APK signed by another key can only be installed after an uninstall — a data "
+  "wipe. CI then reads the signature back out of the finished APK with `apksigner` and compares "
+  "it too, so a mis-wired signing config cannot slip through with the key correct and the "
+  "artifact throwaway-signed. With no key at all the build still works — it falls back to "
+  "Gradle's throwaway debug key and says so loudly, in the log and in the run summary.")
+
 # ===========================================================================
 h(1, "18. Usage guide")
 numbers([
@@ -686,9 +717,11 @@ table(
 # ===========================================================================
 h(1, "20. Known limitations & deferred items")
 bullets([
-    "**Manual emergency withdrawals** are not implemented (deferred). The fund fills, and is now "
-    "tapped automatically by the overspend cascade (rescue + survival) and to clear carried "
-    "debt — but you cannot hand-withdraw from it.",
+    "**Emergency money is taken out through transfers, not a dedicated withdrawal form** (7.7). "
+    "The fund fills, is tapped automatically by the overspend cascade (rescue + survival) and to "
+    "clear carried debt, and can also be moved by hand into the budget, a single category or "
+    "another pool. Emergency as a *destination* still obeys the cap, with the overflow spilling "
+    "to Investment.",
     "**The survival allowance is a fixed Rs.500/category** constant (in `settings.insurancePerCat`), "
     "not yet an editable field.",
     "**Carried debt / survival display** is shown for the live current month; past-month notes "
@@ -781,7 +814,9 @@ code(
 """# Run / test the app locally
 cd evalue_mobile && python3 -m http.server 8099
 # Regenerate this documentation
-python3 docs/build_docs.py""")
+python3 docs/build_docs.py
+# Create the one stable Android signing key (writes the secrets sheet it prints)
+bash scripts/gen-signing-key.sh""")
 
 h(1, "Appendix C — colour palette & design tokens")
 table(

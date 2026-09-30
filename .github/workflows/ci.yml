@@ -36,6 +36,50 @@ jobs:
         with:
           gradle-version: 8.7
 
+      # A stable key is what makes "install the new APK over the old one" work at
+      # all: Android refuses an upgrade whose signature differs, and its only
+      # other option is an uninstall — which deletes the app's private storage,
+      # i.e. the entire dataset, because everything lives in an encrypted
+      # localStorage blob inside the WebView.
+      #
+      # The key is never in the repo. It arrives as a base64 secret and is
+      # written under $RUNNER_TEMP (outside the workspace) so it can never be
+      # swept into the uploaded artifact by a stray path glob.
+      #
+      # No secret (a fork's PR, or a repo where setup has not been done yet)
+      # degrades to a loud warning plus a throwaway signature rather than a red
+      # build, so first-time setup and outside contributions are not blocked —
+      # but the artifact summary then says plainly that it cannot upgrade.
+      - name: Restore the stable signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.EVALUE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.EVALUE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.EVALUE_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning title=No signing key in CI secrets::This APK gets Gradle's throwaway debug key, so installing it over the previous build REQUIRES an uninstall — which wipes the app's data. Run scripts/gen-signing-key.sh and add EVALUE_KEYSTORE_BASE64 + EVALUE_KEYSTORE_PASSWORD (README → Signing)."
+            exit 0
+          fi
+          DEST="$RUNNER_TEMP/evalue-signing"
+          mkdir -p "$DEST"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$DEST/evalue-release.p12"
+          chmod 600 "$DEST/evalue-release.p12"
+          {
+            echo "EVALUE_KEYSTORE_PATH=$DEST/evalue-release.p12"
+            echo "EVALUE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+          [ -n "$KEY_ALIAS" ] && echo "EVALUE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "Signing key restored to $DEST/evalue-release.p12"
+
+      # Proves the key that is about to sign this build is the SAME key that
+      # signed the app already on people's phones — compared against the public
+      # fingerprint committed at android/app/expected-signer.sha256. A mismatch
+      # is a hard failure: such an APK can only be installed after an uninstall,
+      # and that erases the user's data.
+      - name: Confirm the key matches the one the installed app was signed with
+        working-directory: android
+        run: gradle verifySigningKey --no-daemon
+
       - name: Build debug APK
         working-directory: android
         run: gradle assembleDebug --no-daemon
@@ -72,6 +116,45 @@ jobs:
           unzip -l "$APK" | grep -Eq 'res/mipmap-[a-z]+dpi(-v[0-9]+)?/[^ ]*\.png' \
             || { echo "::error::no launcher icon bitmaps in the APK"; exit 1; }
 
+      # The keystore check above proves the *key* is right; this proves the
+      # finished APK really carries that key's signature. Both are needed: a
+      # mis-wired signingConfig leaves the key correct and the artifact
+      # throwaway-signed, which is exactly the failure this whole change exists
+      # to prevent. Read the signature back out of the shipped file rather than
+      # trusting the build log.
+      - name: Verify the APK itself is signed with the stable key
+        working-directory: android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          if [ -z "${EVALUE_KEYSTORE_PATH:-}" ]; then
+            echo "::warning::no signing key was configured — this APK is throwaway-signed and will not install over a previous build"
+            exit 0
+          fi
+          EXPECTED=$(sed -e 's/#.*//' app/expected-signer.sha256 | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+          [ -n "$EXPECTED" ] || { echo "::error::app/expected-signer.sha256 has no fingerprint in it"; exit 1; }
+
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK/build-tools" -maxdepth 2 -name apksigner \( -type f -o -type l \) 2>/dev/null | sort -V | tail -1)
+          ACTUAL=""
+          if [ -n "$APKSIGNER" ]; then
+            echo "reading the signature with $APKSIGNER"
+            ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" \
+              | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | head -1 \
+              | tr -d ':' | tr 'A-Z' 'a-z' | tr -d '[:space:]')
+          else
+            echo "apksigner not found — falling back to the v1 (JAR) signature via keytool"
+            ACTUAL=$(keytool -printcert -jarfile "$APK" \
+              | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 \
+              | tr -d ':' | tr 'A-Z' 'a-z' | tr -d '[:space:]')
+          fi
+          echo "expected SHA-256: $EXPECTED"
+          echo "actual   SHA-256: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::this APK carries a different signature from the installed app — installing it would force an uninstall, which wipes the phone's data"
+            exit 1
+          fi
+          echo "Signature matches the committed fingerprint — this APK upgrades in place, keeping the data."
+
       # Every branch builds an APK, so uploads from different branches look
       # identical and it is far too easy to install yesterday's download.
       # Name the file (and the artifact) after the version and the commit.
@@ -92,6 +175,11 @@ jobs:
             echo "| branch | \`${GITHUB_REF_NAME}\` |"
             echo "| version | \`${VER}\` |"
             echo "| commit | \`$(git rev-parse HEAD)\` |"
+            if [ -n "${EVALUE_KEYSTORE_PATH:-}" ]; then
+              echo "| signing | stable key \`$(sed -e 's/#.*//' app/expected-signer.sha256 | tr -d '[:space:]')\` — installs over the previous build, data kept |"
+            else
+              echo "| signing | ⚠️ throwaway debug key — upgrading over the previous build needs an uninstall, which wipes the data |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact

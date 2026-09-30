@@ -26,3 +26,14 @@ android/app/build/
 android/local.properties
 android/.idea/
 android/*.iml
+
+# Android signing material — the key is the app's identity: committing it would
+# let anyone ship an APK that installs over the real one, and a leaked key can
+# never be rotated without forcing every user to uninstall (which wipes data).
+# Only android/app/expected-signer.sha256 is meant to be committed: a public
+# fingerprint, not a secret. scripts/gen-signing-key.sh writes the rest outside
+# the repo, but ignore these paths too in case it is pointed inside it.
+android/keystore.properties
+*.p12
+*.keystore
+*.jks

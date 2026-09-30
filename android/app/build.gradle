@@ -2,6 +2,38 @@ plugins {
   id 'com.android.application'
 }
 
+// ===========================================================================
+// Signing — ONE stable key, so new APKs upgrade in place
+// ===========================================================================
+// Android only installs an APK over an existing install when both carry the
+// SAME signature. Gradle's throwaway debug key is regenerated on every CI
+// runner, so every build used to arrive with a brand-new signature: installing
+// it meant uninstalling first — and that wipes the app's data, because the
+// whole dataset lives inside the app (an encrypted localStorage blob in the
+// WebView's private storage).
+//
+// The key material is never in the repo. It comes from, in order:
+//
+//   1. environment variables — CI, decoded from repository secrets
+//   2. android/app/keystore.properties — local, gitignored, written by
+//      scripts/gen-signing-key.sh
+//
+// With neither, the build still works but falls back to the throwaway debug
+// key; `verifySigningKey` warns and CI prints a loud warning, because an
+// artifact that cannot upgrade in place is worse than no artifact at all.
+// ===========================================================================
+def keyProps = new Properties()
+def keyPropsFile = file('keystore.properties')
+if (keyPropsFile.exists()) keyPropsFile.withInputStream { keyProps.load(it) }
+
+def ksPath   = System.getenv('EVALUE_KEYSTORE_PATH')     ?: keyProps['storeFile']
+def ksPass   = System.getenv('EVALUE_KEYSTORE_PASSWORD') ?: keyProps['storePassword']
+def ksAlias  = System.getenv('EVALUE_KEY_ALIAS')         ?: keyProps['keyAlias'] ?: 'evalue'
+def ksKeyPwd = System.getenv('EVALUE_KEY_PASSWORD')      ?: keyProps['keyPassword'] ?: ksPass
+
+def stableKeyFile = ksPath ? file(ksPath) : null
+def hasStableKey = stableKeyFile != null && stableKeyFile.exists() && ksPass
+
 android {
   namespace 'com.evaluers.evalue'
   compileSdk 34
@@ -15,6 +47,12 @@ android {
 
     // Keep the generated APK name stable; CI renames the file with the version
     // and commit so two branches can never produce a look-alike artifact.
+    //
+    // Bump versionCode for every build that people install over an existing
+    // one: Android refuses a LOWER code outright (INSTALL_FAILED_VERSION_DOWNGRADE),
+    // and an incremented code makes "did the upgrade land?" checkable in
+    // Settings → Apps. Equal codes do install over each other; the signature
+    // is what decides that.
   }
 
   // Mapping evalue_mobile/ onto the asset root means the *contents* of that
@@ -28,12 +66,30 @@ android {
     }
   }
 
+  signingConfigs {
+    // Declared only when the key is actually usable: a signingConfig that is
+    // referenced but has no storeFile fails the build, and creating one just to
+    // leave it broken is how the throwaway-key problem creeps back in.
+    if (hasStableKey) {
+      stable {
+        storeFile stableKeyFile
+        storePassword ksPass
+        keyAlias ksAlias
+        keyPassword ksKeyPwd
+      }
+    }
+  }
+
   buildTypes {
+    debug {
+      // Signed with the stable key when one is configured, so the artifact CI
+      // publishes is upgrade-safe. `debuggable` stays true — that gates the
+      // boot stamp in MainActivity and keeps logcat useful on the phone.
+      if (hasStableKey) signingConfig signingConfigs.stable
+    }
     release {
       minifyEnabled false
-      // Unsigned release APK — the user installs a debug APK anyway; a real
-      // signing setup can be added later if this ever ships to others.
-      signingConfig signingConfigs.debug
+      signingConfig(hasStableKey ? signingConfigs.stable : signingConfigs.debug)
     }
   }
 
@@ -41,6 +97,71 @@ android {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17
   }
+}
+
+// ===========================================================================
+// verifySigningKey — refuse to ship an APK that cannot upgrade in place
+// ===========================================================================
+// The expected fingerprint is COMMITTED (android/app/expected-signer.sha256):
+// it is public information that ships inside every APK, while the key itself
+// never leaves the secrets store. A mismatch here is a hard failure, because
+// the only way to install such an APK is an uninstall — i.e. a data wipe.
+//
+// Runs before every `assemble*`, and CI also calls it explicitly by name so the
+// log says plainly which mode the build is in.
+// ===========================================================================
+tasks.register('verifySigningKey') {
+  group = 'verification'
+  description = 'Fail if the configured signing key is not the one the installed app was signed with'
+
+  doLast {
+    if (!hasStableKey) {
+      logger.warn('[signing] No signing key configured — this APK gets a fresh throwaway ' +
+                  'signature and will NOT install over the previous build. ' +
+                  'Run scripts/gen-signing-key.sh (see README → Signing).')
+      return
+    }
+
+    def expectedFile = file('expected-signer.sha256')
+    if (!expectedFile.exists()) {
+      logger.warn('[signing] expected-signer.sha256 is missing — cannot confirm the key matches.')
+      return
+    }
+    def expected = expectedFile.readLines()
+        .collect { it.trim() }
+        .findAll { it && !it.startsWith('#') }
+        .join('')
+        .toLowerCase()
+    if (!expected) {
+      logger.warn('[signing] expected-signer.sha256 has no fingerprint in it — skipping the check.')
+      return
+    }
+
+    // KeyStore.getInstance(File, char[]) auto-detects PKCS12 vs JKS.
+    def store = java.security.KeyStore.getInstance(stableKeyFile, ksPass.toCharArray())
+    def cert = store.getCertificate(ksAlias)
+    if (cert == null) {
+      throw new GradleException("[signing] alias '${ksAlias}' not found in ${ksPath}")
+    }
+    def actual = java.security.MessageDigest.getInstance('SHA-256')
+        .digest(cert.getEncoded())
+        .collect { String.format('%02x', it & 0xff) }
+        .join('')
+
+    if (actual != expected) {
+      throw new GradleException("""[signing] This key did NOT sign the installed app.
+  expected SHA-256 : ${expected}
+  actual   SHA-256 : ${actual}
+Installing this APK would force an uninstall, which wipes the phone's data.
+If the key was rotated on purpose, update android/app/expected-signer.sha256
+and expect one uninstall plus a data export/import.""")
+    }
+    logger.lifecycle("[signing] key matches expected-signer.sha256 (${actual})")
+  }
+}
+
+tasks.matching { it.name.startsWith('assemble') }.configureEach {
+  dependsOn 'verifySigningKey'
 }
 
 dependencies {

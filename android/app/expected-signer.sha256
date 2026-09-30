@@ -1,0 +1,4 @@
+# SHA-256 of the certificate that signs Evalue's APKs.
+# Public information (it ships inside every APK); the key itself never is.
+# Regenerate with: bash scripts/gen-signing-key.sh --force
+f511a13f0c6f434098ad357618a11ac4969570e5191cc07d5e04eea37bbbd4d6
