@@ -40,19 +40,24 @@ The money existed. The app had no way to move it.
 
 ## Scope & base
 
-This describes the two commits from 30 September — the feature and its session
-log:
+`feat/movable-pools` → `develop`, cut from `09c1edd` (*Merge pull request #8*).
+Nothing else rides along: this contains only the feature, its session log and
+this description.
 
 | Commit | |
 |---|---|
-| `ad71792` | `feat(finance): make the tax & investment pools movable` |
-| `8ebb45d` | `docs: session log for 2026-09-30 (movable pools)` |
+| `e71d558` | `feat(finance): make the tax & investment pools movable` |
+| `31af5a1` | `docs: session log for 2026-09-30 (movable pools)` |
+| `ada51a6` | `docs: PR description for the movable-pools feature` |
 
-If the PR is opened as `feat/launcher-logo → develop`, the diff also carries the
-earlier APK/launcher-icon work (`22ba9ea … 64b08cc`), which is documented
-separately in `docs/pr-apk-robust-boot.md`. Recommended sequence: land that APK
-work first, then this change on top of it — the two touch disjoint files
-(`android/`, `scripts/` vs `evalue_mobile/`), so there is no conflict either way.
+The base matters, and an earlier attempt got it wrong: the first cut of this
+work sat on `feat/launcher-logo`, which was 15 commits behind `develop`, and the
+PR that merged it (`#8`) was taken before those commits existed — so the feature
+reached neither `develop` nor any PR reviewing it. It has been re-cut from the
+current `develop` and re-integrated on top of the **income-sources** engine that
+develop had gained in the meantime (see "Integration with income sources"
+below). `origin/feat/launcher-logo` should be reset to its merged commit or
+deleted so that duplicate cannot resurface.
 
 ## What changed
 
@@ -92,6 +97,30 @@ opens**, in `compute()`:
 - **Into another pool:** plain balance move (e.g. Tax → Invest).
 - Internal refactor to make this possible: base Tax/Investment accrual moved
   *inside* the month loop (final totals are identical without transfers).
+
+**Integration with income sources.** `develop` now funds a month from recurring
+income as well as freelance earnings, so the month opens in this order:
+
+```
+accrue this month's Tax/Invest  →  apply this month's transfers  →  assemble `fund`
+```
+
+The accrual must precede the moves (money received this month is movable the
+same month), and the moves must precede `fund` — because the budget pool the
+moved money raises has to already include a stipend that landed this month:
+
+```js
+taxTotal   += taxM[M] || 0;
+investTotal += investBaseM[M] || 0;
+// transfers -> inBudget / inCat / taxTotal / investTotal / emergency
+const fund = (personalM[M] || 0) + incomeTotal;
+const autoPool = fund * settings.budgetPct + inBudget;   // moved money joins it
+```
+
+The card's own balances go through app.js's `computeWith()` helper, which passes
+the store handle, so income sources are resolved there too — calling `compute()`
+directly would have shown balances disagreeing with the dashboard. A dedicated
+test runs a stipend-funded month and a freed tax reserve together.
 - `perMonth[]` now exposes `transferIn`, `transferOut`, `inBudget`, `inCat` and
   the applied `transfers[]` for the UI and for tests.
 - Transfer-only months are included in the month list, so a move lands even in a
@@ -119,29 +148,35 @@ opens**, in `compute()`:
 | File | Δ | Change |
 |---|---|---|
 | `evalue_mobile/js/finance.js` | +74 / −7 | Chronological transfer application; per-month transfer fields |
-| `evalue_mobile/js/store.js` | +67 / −2 | Ledger normalisation, `listTransfers` / `addTransfer` / `deleteTransfer`, merge-dedupe, pool constants |
-| `evalue_mobile/js/app.js` | +99 / −5 | Move-money card logic, applied-amount lookup, snapshot filter, tile/hint updates, wiring |
-| `evalue_mobile/index.html` | +26 / −3 | The Move-money card + pools-card hint |
-| `evalue_mobile/sw.js` | +1 / −1 | `CACHE_VERSION` v29 → **v30** |
-| `tests/finance.test.mjs` | +83 | 5 engine cases |
+| `evalue_mobile/js/store.js` | +68 / −2 | Ledger normalisation, `listTransfers` / `addTransfer` / `deleteTransfer`, merge-dedupe, pool constants |
+| `evalue_mobile/js/app.js` | +99 / −5 | Move-money card logic, applied-amount lookup, snapshot filter, tile/hint updates, wiring, `computeWith()` for the card's balances |
+| `evalue_mobile/index.html` | +27 / −2 | The Move-money card (after the Income-sources card) + pools-card hint |
+| `evalue_mobile/sw.js` | +1 / −1 | `CACHE_VERSION` v30 → **v31** |
+| `tests/finance.test.mjs` | +118 | 6 engine cases (incl. income sources + transfers together) |
 | `tests/store.test.mjs` | +59 | 3 store cases |
 | `docs/build_docs.py` | +33 / −3 | Schema, section 7.7, nav/KPI/pools tables |
 | `docs/Evalue_Documentation.odt` | 19,305 → 20,177 B | Regenerated from the above |
 | `README.md` | +5 | "Modular pools (move money)" bullet |
-| `docs/2026-09-30.md` | new, 261 lines | Session log |
+| `docs/2026-09-30.md` | new | Session log (incl. the branch/workflow post-mortem) |
+| `docs/pr-movable-pools.md` | new | This description |
 
 ## Verification
 
-- [x] `npm test` — **34/34 passing** (26 before, +8 new).
+- [x] `npm test` — **39/39 passing** (30 on `develop`, +9 new).
 - [x] New engine cases pin the semantics: tax→budget lifts the tally and covers
       the overspend; clamping to the source balance; emergency cap-spill to
       Investment; transfer-only months appear and carry their effect; a move
-      cannot draw on money that has not accrued yet.
+      cannot draw on money that has not accrued yet; and **income sources +
+      transfers together** (stipend funds the month, the freed reserve lifts it:
+      budget grows by exactly the moved amount, the deficit falls by exactly the
+      moved amount).
 - [x] New store cases pin: validation, rounding, persistence through
       lock/unlock, delete; import/merge never duplicating a move or colliding
       ids; legacy data normalising to an empty ledger.
-- [x] All 26 pre-existing tests still pass — i.e. **zero behaviour change for
-      anyone who creates no transfers**, despite the accrual refactor.
+- [x] All 30 pre-existing tests still pass — i.e. **zero behaviour change for
+      anyone who creates no transfers**, despite the accrual refactor. Those 30
+      include the income-source suite, so the ordering change to the month
+      opening is covered.
 - [x] `node --check` clean on `app.js`, `finance.js`, `store.js`.
 - [x] Live browser run (local static server, real Chromium, real Web-Crypto
       encryption), reproducing the reported symptom and then fixing it:
@@ -166,8 +201,8 @@ opens**, in `compute()`:
   money looks locked again. Nothing is destroyed; the moves simply stop having an
   effect. Upgrading restores them.
 - **Service-worker bump is mandatory here.** The shell is cache-first, so without
-  `CACHE_VERSION` v30 an installed PWA (and the APK's WebView) would keep serving
-  the old `app.js` / `index.html` forever. Users must close/reopen the app once.
+  `CACHE_VERSION` v31 an installed PWA (and the APK's WebView) would keep serving
+  the v30 shell forever. Users must close/reopen the app once.
 - **No new permissions, no network, still fully offline.** No `android/` change
   in this PR.
 - **Performance:** transfers are applied once per month in the existing
